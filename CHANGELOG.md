@@ -9,7 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `PolygonAmbienceArea` component: built-in star or `PolygonShape` asset, per-axis size in meters, world-space
   query API (`Query`) returning signed distance, 2D/3D spatial blend and boundary source positions; gizmo outline.
 - `PolygonShape` asset (normalized, CCW) with `Assets → Create → Audio → Polygon Ambience → Polygon Shape`.
-- Editor: custom inspector, Scene view X/Z size handles, draggable preview listener showing sources and blend.
+- Editor: custom inspector, Scene view X/Z size handles, listener readout (inside/outside, 3D blend, source count).
+- Debug listener: the rendering camera (`Camera.main`, i.e. the player's first-person camera) by default, or an
+  assigned `Debug Listener` transform. Gizmos draw listener → source lines in the Scene and Game views.
+- `PolygonAmbienceVisualizer`: play-mode outline on the ground, a beam per active source (green primary, yellow
+  secondary) and a HUD readout, driven by the debug listener.
 - Menus: `GameObject → Audio → Polygon Ambience Area` and `Component → Audio → Polygon Ambience → Polygon Ambience Area`.
 - `PolygonMath`: allocation-free point-in-polygon, signed distance, and boundary source selection
   (local minima of the perimeter distance, secondary-distance ratio, line-of-sight filter, merge, cap).

@@ -7,8 +7,6 @@ namespace PolygonAmbience.Editor
     [CanEditMultipleObjects]
     public sealed class PolygonAmbienceAreaEditor : UnityEditor.Editor
     {
-        static readonly Color k_PrimarySourceColor = new Color(0.3f, 1f, 0.3f);
-        static readonly Color k_SecondarySourceColor = new Color(1f, 0.85f, 0.2f);
         static readonly Color k_HandleColor = new Color(1f, 0.6f, 0.1f);
 
         const string k_PreviewPrefKey = "PolygonAmbience.PreviewListener";
@@ -23,9 +21,7 @@ namespace PolygonAmbience.Editor
         SerializedProperty m_SecondaryDistanceRatio;
         SerializedProperty m_RequireLineOfSight;
         SerializedProperty m_GizmoColor;
-
-        // Preview listener position is shared across selections so it stays put while you tweak.
-        static Vector3? s_PreviewListener;
+        SerializedProperty m_DebugListener;
         readonly Vector3[] m_PreviewSources = new Vector3[PolygonAmbienceArea.MaxSupportedSources];
 
         static bool PreviewEnabled
@@ -46,6 +42,7 @@ namespace PolygonAmbience.Editor
             m_SecondaryDistanceRatio = serializedObject.FindProperty("m_SecondaryDistanceRatio");
             m_RequireLineOfSight = serializedObject.FindProperty("m_RequireLineOfSight");
             m_GizmoColor = serializedObject.FindProperty("m_GizmoColor");
+            m_DebugListener = serializedObject.FindProperty("m_DebugListener");
         }
 
         public override void OnInspectorGUI()
@@ -82,6 +79,7 @@ namespace PolygonAmbience.Editor
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Debug", EditorStyles.boldLabel);
             EditorGUILayout.PropertyField(m_GizmoColor);
+            EditorGUILayout.PropertyField(m_DebugListener);
 
             bool changed = serializedObject.ApplyModifiedProperties();
             if (changed)
@@ -93,12 +91,21 @@ namespace PolygonAmbience.Editor
 
             EditorGUI.BeginChangeCheck();
             bool preview = EditorGUILayout.Toggle(
-                new GUIContent("Preview Listener", "Drag the preview point in the Scene view to see which boundary points become sources."),
+                new GUIContent("Scene View Readout", "Show inside/outside, 3D blend and source count next to the listener in the Scene view."),
                 PreviewEnabled);
             if (EditorGUI.EndChangeCheck())
             {
                 PreviewEnabled = preview;
                 SceneView.RepaintAll();
+            }
+
+            if (targets.Length == 1)
+            {
+                Transform listener = ((PolygonAmbienceArea)target).ResolveDebugListener();
+                if (listener == null)
+                    EditorGUILayout.HelpBox("No listener: tag the player camera MainCamera or assign Debug Listener.", MessageType.Info);
+                else
+                    EditorGUILayout.LabelField("Listener", listener.name + (m_DebugListener.objectReferenceValue == null ? "  (Camera.main)" : ""));
             }
         }
 
@@ -106,8 +113,8 @@ namespace PolygonAmbience.Editor
         {
             var area = (PolygonAmbienceArea)target;
             DrawSizeHandles(area);
-            if (PreviewEnabled && !Application.isPlaying)
-                DrawPreviewListener(area);
+            if (PreviewEnabled)
+                DrawListenerReadout(area);
         }
 
         // ---------- Size handles ----------
@@ -165,36 +172,24 @@ namespace PolygonAmbience.Editor
             return Mathf.Max(0.01f, localDistance / normalizedExtent);
         }
 
-        // ---------- Preview listener ----------
+        // ---------- Listener readout ----------
 
-        void DrawPreviewListener(PolygonAmbienceArea area)
+        void DrawListenerReadout(PolygonAmbienceArea area)
         {
-            if (s_PreviewListener == null)
-            {
-                Transform t = area.transform;
-                s_PreviewListener = t.position + t.right * (area.Size.x * 1.5f);
-            }
+            // Source lines themselves are drawn by the Area's gizmos (Scene and Game view).
+            Transform listener = area.ResolveDebugListener();
+            if (listener == null)
+                return;
 
-            Vector3 listener = s_PreviewListener.Value;
-            EditorGUI.BeginChangeCheck();
-            listener = Handles.PositionHandle(listener, Quaternion.identity);
-            if (EditorGUI.EndChangeCheck())
-                s_PreviewListener = listener;
-
-            PolygonAmbienceQuery q = area.Query(listener, m_PreviewSources);
-
-            for (int i = 0; i < q.SourceCount; i++)
-            {
-                Handles.color = i == 0 ? k_PrimarySourceColor : k_SecondarySourceColor;
-                Handles.DrawAAPolyLine(3f, listener, m_PreviewSources[i]);
-                Handles.SphereHandleCap(0, m_PreviewSources[i],
-                    Quaternion.identity, HandleUtility.GetHandleSize(m_PreviewSources[i]) * 0.12f, EventType.Repaint);
-            }
-
+            Vector3 lp = listener.position;
+            PolygonAmbienceQuery q = area.Query(lp, m_PreviewSources);
             string label = q.IsInside
-                ? $"Inside  ·  2D  ·  {-q.SignedDistance:F2} m to edge"
-                : $"Outside  ·  3D {q.SpatialBlend * 100f:F0}%  ·  {q.SignedDistance:F2} m  ·  {q.SourceCount} source(s)";
-            Handles.Label(listener + Vector3.up * HandleUtility.GetHandleSize(listener) * 0.4f, label, EditorStyles.whiteBoldLabel);
+                ? $"{listener.name}: Inside · 2D · {-q.SignedDistance:F2} m to edge"
+                : $"{listener.name}: Outside · 3D {q.SpatialBlend * 100f:F0}% · {q.SignedDistance:F2} m · {q.SourceCount} source(s)";
+            Handles.Label(lp + Vector3.up * HandleUtility.GetHandleSize(lp) * 0.4f, label, EditorStyles.whiteBoldLabel);
+
+            if (Application.isPlaying)
+                Repaint();
         }
     }
 }

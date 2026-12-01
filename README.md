@@ -44,6 +44,14 @@ Git must be on your `PATH`. For a private repository use the SSH form `git@githu
 - **GameObject → Audio → Polygon Ambience (Wwise)** creates a ready-to-use zone (default: 8 × 8 m pentagram) at the Scene view pivot.
 - **Component → Audio → Polygon Ambience → …** adds the components to the selected GameObject.
 
+### Seeing it work
+
+- The zone's **debug listener** is the rendering camera (`Camera.main`, the camera tagged `MainCamera` — normally the
+  player's first-person camera). Assign **Debug Listener** on the Area to use another transform.
+- Gizmos draw lines from the listener to each active source (green = primary, yellow = secondary).
+- Add **Component → Audio → Polygon Ambience → Polygon Ambience Visualizer** to see the outline, a beam at each source
+  and a HUD readout in the game view while you walk around in Play mode.
+
 ## Wwise setup
 
 The package does not ship Wwise project content. In your Wwise project:

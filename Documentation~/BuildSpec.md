@@ -297,6 +297,12 @@ spatialMixRtpc.SetValue(gameObject, mix)   // 带 rtpcSlewMs 插值
 
 ## 7. 场景集成与测试场景
 
+> **已实现（2026-12-01）**：FPS-Demo 中的 `Assets/Scenes/Test/PolygonAmbienceTest.unity`：100 × 100 m 网格地面；Starter Assets 第一人称玩家 `NestedParent_Unpack`（出生点 (0, 0, −16)，面向 +Z，正对下方凹口）；原点处 8 × 8 m 五角星 + `PolygonAmbienceVisualizer`。
+> 试听点 = 渲染相机（`Camera.main`，即玩家第一人称相机）。场景内对预制体实例做了两处修正（不改预制体资源、不改工程设置）：
+> - `PlayerCapsule` 层级 8 → `Ignore Raycast`：FPS-Demo 把第 8 层定义为 `FirstPersonOverlay`，且该层**不与 Default 碰撞**，原层下玩家会穿过地面坠落。
+> - `PlayerFollowCamera` 的 `TrackingTarget` 补为 `PlayerCameraRoot`：Starter Assets 升级到 Cinemachine 3 后该引用为空，相机停在原点。
+> Play 模式实测：出生点 2 个声源（两个下尖角，各 10.63 m）；中心在内部 2D、1 个声源；上方凹口 2 个声源（2.47 / 2.48 m，分别在两臂上）。
+
 1. **测试场景**：新建 `Assets/Scenes/Test/PolygonAmbienceTest.unity`，包含平面地面、一个 `AkAudioListener`（默认监听器）+ 简单 WASD 飞行相机、一个五角星 Emitter（size 8×8）。理由：GameScene 本身没有监听器，必须经 MainMenu → 联机流程才能听到，迭代太慢。
 2. **GameScene 集成**：在 GameScene（非 Ghost、非 SubScene 烘焙对象）放一个 `PolygonAmbience_Star`，中心放在开阔区（可视包围盒中心 ≈ (2, y, −13.6) 附近，按地面高度调整），通过 MainMenu 正常进入游戏验证。
 3. Dedicated Server（`ServerScene` / `UNITY_SERVER`）：组件自我禁用，不注册任何 Wwise 对象。

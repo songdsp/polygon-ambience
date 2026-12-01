@@ -70,11 +70,18 @@ namespace PolygonAmbience
         [Header("Debug")]
         [SerializeField] Color m_GizmoColor = new Color(0.2f, 0.8f, 1f, 1f);
 
+        [Tooltip("Listener used for gizmos and the visualizer. Empty = the rendering camera (Camera.main), i.e. the player's first-person camera.")]
+        [SerializeField] Transform m_DebugListener;
+
+        public static readonly Color PrimarySourceColor = new Color(0.3f, 1f, 0.3f);
+        public static readonly Color SecondarySourceColor = new Color(1f, 0.85f, 0.2f);
+
         // ---- Cache (world space, rebuilt when shape / size / transform change) ----
         [NonSerialized] Vector2[] m_WorldXZ = Array.Empty<Vector2>();
         [NonSerialized] Vector3[] m_WorldGizmo = Array.Empty<Vector3>();
         [NonSerialized] SourceCandidate[] m_Scratch = Array.Empty<SourceCandidate>();
         readonly SourceCandidate[] m_Results = new SourceCandidate[MaxSupportedSources];
+        readonly Vector3[] m_GizmoSources = new Vector3[MaxSupportedSources];
         [NonSerialized] bool m_Dirty = true;
         [NonSerialized] Matrix4x4 m_CachedMatrix;
         [NonSerialized] PolygonShape m_CachedAsset;
@@ -91,6 +98,20 @@ namespace PolygonAmbience
         public float SecondaryDistanceRatio { get => m_SecondaryDistanceRatio; set => m_SecondaryDistanceRatio = Mathf.Max(1f, value); }
         public bool RequireLineOfSight { get => m_RequireLineOfSight; set => m_RequireLineOfSight = value; }
         public Color GizmoColor => m_GizmoColor;
+        public Transform DebugListener { get => m_DebugListener; set => m_DebugListener = value; }
+
+        /// <summary>
+        /// The listener used for debug display: <see cref="DebugListener"/> if assigned, otherwise the rendering
+        /// camera (<see cref="Camera.main"/>, the camera tagged MainCamera — the player's first-person camera).
+        /// Null when neither exists. Audio backends use their own listener; this is for visualization only.
+        /// </summary>
+        public Transform ResolveDebugListener()
+        {
+            if (m_DebugListener != null)
+                return m_DebugListener;
+            Camera main = Camera.main;
+            return main != null ? main.transform : null;
+        }
 
         /// <summary>World-space outline projected on the XZ plane. Valid until the next shape / transform change.</summary>
         public ReadOnlySpan<Vector2> WorldPolygonXZ
@@ -217,9 +238,29 @@ namespace PolygonAmbience
             m_Dirty = true;
         }
 
-        void OnDrawGizmos() => DrawOutline(0.5f);
+        void OnDrawGizmos()
+        {
+            DrawOutline(0.5f);
+            DrawListenerLines();
+        }
 
         void OnDrawGizmosSelected() => DrawOutline(1f);
+
+        void DrawListenerLines()
+        {
+            Transform listener = ResolveDebugListener();
+            if (listener == null)
+                return;
+
+            Vector3 lp = listener.position;
+            PolygonAmbienceQuery q = Query(lp, m_GizmoSources);
+            for (int i = 0; i < q.SourceCount; i++)
+            {
+                Gizmos.color = i == 0 ? PrimarySourceColor : SecondarySourceColor;
+                Gizmos.DrawLine(lp, m_GizmoSources[i]);
+                Gizmos.DrawWireSphere(m_GizmoSources[i], 0.25f);
+            }
+        }
 
         void DrawOutline(float alpha)
         {
