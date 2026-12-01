@@ -48,8 +48,6 @@ namespace PolygonAmbience
         bool[] m_EdgeFacesListener = Array.Empty<bool>(); // listener on the outer side of the edge
         int m_NearestEdge = -1;
         int m_SecondEdge = -1;
-        int m_PartnerEdge = -1;
-        int m_DebugSourceCount;
         readonly System.Text.StringBuilder m_Panel = new System.Text.StringBuilder();
 
         void OnEnable()
@@ -166,28 +164,38 @@ namespace PolygonAmbience
                 m_EdgeClosestVertex = new int[n];
                 m_EdgeFacesListener = new bool[n];
             }
-            m_NearestEdge = m_SecondEdge = m_PartnerEdge = -1;
-            m_DebugSourceCount = 0;
+            m_NearestEdge = m_SecondEdge = -1;
 
             bool active = m_ShowEdgeDebug && listener != null && n >= 3;
             if (active)
             {
                 var p = new Vector2(listener.position.x, listener.position.z);
                 float orientation = Mathf.Sign(PolygonMath.SignedArea(poly));
+                float best = float.PositiveInfinity, second = float.PositiveInfinity;
                 for (int i = 0; i < n; i++)
                 {
                     Vector2 a = poly[i], b = poly[(i + 1) % n];
                     float t = PolygonMath.ClosestPointOnSegment(a, b, p, out Vector2 q);
-                    m_EdgeDistances[i] = (q - p).magnitude;
+                    float d = (q - p).magnitude;
+                    m_EdgeDistances[i] = d;
                     m_EdgeClosestVertex[i] = t <= 1e-4f ? i : t >= 1f - 1e-4f ? (i + 1) % n : -1;
-                    m_EdgeFacesListener[i] = PolygonMath.FacesPoint(a, b, p, orientation);
+                    Vector2 ab = b - a, ap = p - a;
+                    m_EdgeFacesListener[i] = (ab.x * ap.y - ab.y * ap.x) * orientation < 0f;
+                    if ((b - a).sqrMagnitude < 1e-12f)
+                        continue;
+                    if (d < best)
+                    {
+                        second = best;
+                        m_SecondEdge = m_NearestEdge;
+                        best = d;
+                        m_NearestEdge = i;
+                    }
+                    else if (d < second)
+                    {
+                        second = d;
+                        m_SecondEdge = i;
+                    }
                 }
-
-                // The real decision, so the panel always matches what the audio gets.
-                Span<SourceCandidate> results = stackalloc SourceCandidate[2];
-                m_DebugSourceCount = PolygonMath.FindSources(poly, m_Area.EdgeChains, p, results,
-                    out m_SecondEdge, out m_PartnerEdge);
-                m_NearestEdge = m_DebugSourceCount > 0 ? results[0].EdgeIndex : -1;
             }
 
             ReadOnlySpan<Vector3> outline = m_Area.WorldOutline;
@@ -270,14 +278,11 @@ namespace PolygonAmbience
             // Name the notches A, B, C … (chains that contain more than one edge).
             const string primary = "#4dff4d", secondary = "#ffd933";
             m_Panel.Clear();
-            m_Panel.Append("<b>Edges</b>  (distance from listener; 2nd is chosen among front-facing edges)\n");
+            m_Panel.Append("<b>Edges</b>  (distance from listener)\n");
             for (int i = 0; i < n; i++)
             {
                 string color = i == m_NearestEdge ? primary : i == m_SecondEdge ? secondary : null;
                 string mark = i == m_NearestEdge ? "1st" : i == m_SecondEdge ? "2nd" : "   ";
-                // Back-facing edges are skipped for the 2nd place: dim them.
-                if (color == null && !m_EdgeFacesListener[i] && i != m_NearestEdge)
-                    color = "#9a9a9a";
                 string facing = m_EdgeFacesListener[i] ? "front" : "back ";
                 string line = $"{mark}  E{i}  v{i}→v{(i + 1) % n}   {m_EdgeDistances[i],6:F2} m   {facing}   {NotchName(chains, i)}";
                 if (m_EdgeClosestVertex[i] >= 0)
@@ -285,11 +290,12 @@ namespace PolygonAmbience
                 m_Panel.Append(color != null ? $"<color={color}>{line}</color>" : line).Append('\n');
             }
 
-            string first = m_PartnerEdge >= 0 ? $"E{m_NearestEdge}/E{m_PartnerEdge} (shared vertex)" : $"E{m_NearestEdge}";
+            bool sameNotch = m_SecondEdge >= 0 && chains[m_NearestEdge] == chains[m_SecondEdge] &&
+                             NotchName(chains, m_NearestEdge) != "";
             m_Panel.Append(m_SecondEdge < 0
-                ? $"Nearest: {first}, no other front-facing edge  ⇒  1 source"
-                : $"Nearest: {first}  ·  2nd: E{m_SecondEdge}  →  " +
-                  (m_DebugSourceCount == 2 ? "same notch  ⇒  2 sources" : "not one notch  ⇒  1 source"));
+                ? "Nearest: E" + m_NearestEdge
+                : $"Nearest two: E{m_NearestEdge} + E{m_SecondEdge}  →  " +
+                  (sameNotch ? "same notch  ⇒  2 sources" : "not one notch  ⇒  1 source"));
 
             var content = new GUIContent(m_Panel.ToString());
             Vector2 size = m_HudStyle.CalcSize(content);

@@ -20,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Menus: `GameObject → Audio → Polygon Ambience Area` and `Component → Audio → Polygon Ambience → Polygon Ambience Area`.
 - `PolygonMath`: allocation-free point-in-polygon, signed distance, notch detection and boundary source selection.
   Notches are precomputed with the shape: the boundary is cut at convex vertices, and edges joined only by reflex
-  vertices form one notch. Per query, the nearest edge gives the primary source; the second edge is the nearest one that faces the listener and is not hidden by the shape (a vertex tie counts both edges as nearest); if they belong to the same notch both give a
+  vertices form one notch. Per query, the two nearest edges are found; if they belong to the same notch both give a
   source, otherwise only the nearest edge does.
 - `DefaultShapeGenerator`: the built-in half hexagon + half star (star inner ratio adjustable, three notches).
 - EditMode tests covering the default shape, notch detection, C-shape, scaling, degenerate input, the secondary blend, shape normalization and area queries
