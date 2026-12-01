@@ -330,11 +330,39 @@ namespace PolygonAmbience.Tests
 
         // ---------- Source transitions ----------
 
+        // Regular octagon: edges 0..7, edge i touches i-1 and i+1.
+        static readonly Vector2[] k_Octagon = MakeOctagon();
+
+        static Vector2[] MakeOctagon()
+        {
+            var pts = new Vector2[8];
+            for (int i = 0; i < 8; i++)
+                pts[i] = new Vector2(Mathf.Cos(i * Mathf.PI / 4f), Mathf.Sin(i * Mathf.PI / 4f)) * 10f;
+            return pts;
+        }
+
+        static PolygonAmbienceQuery Q(int count, int edge0, int edge1 = -1) =>
+            new PolygonAmbienceQuery { SourceCount = count, PrimaryEdge = edge0, SecondaryEdge = edge1 };
+
         static Vector3 OnCircle(float degrees, float radius = 2f) =>
             new Vector3(Mathf.Cos(degrees * Mathf.Deg2Rad), 0f, Mathf.Sin(degrees * Mathf.Deg2Rad)) * radius;
 
         static void AssertNear(Vector3 expected, Vector3 actual, string message = null) =>
             Assert.That((expected - actual).magnitude, Is.LessThan(1e-3f), $"{message} expected {expected:F3} but was {actual:F3}");
+
+        [Test]
+        public void EdgesTouch_SameOrSharedVertex_SkipsZeroLengthEdges()
+        {
+            Assert.IsTrue(PolygonMath.EdgesTouch(k_Octagon, 3, 3));
+            Assert.IsTrue(PolygonMath.EdgesTouch(k_Octagon, 3, 4));
+            Assert.IsTrue(PolygonMath.EdgesTouch(k_Octagon, 0, 7), "wraps around");
+            Assert.IsFalse(PolygonMath.EdgesTouch(k_Octagon, 3, 5));
+            Assert.IsFalse(PolygonMath.EdgesTouch(k_Octagon, 3, -1));
+
+            var sq = Square();
+            var withDuplicate = new[] { sq[0], sq[1], sq[1], sq[2], sq[3] }; // edge 1 has zero length
+            Assert.IsTrue(PolygonMath.EdgesTouch(withDuplicate, 0, 2), "edges 0 and 2 meet across the zero-length edge");
+        }
 
         [Test]
         public void Transition_SecondFadesInAndGlidesFromPrimary_ThenOut()
@@ -343,73 +371,76 @@ namespace PolygonAmbience.Tests
             var buf = new Vector3[2];
 
             buf[0] = OnCircle(90f);
-            Assert.AreEqual(1, tr.Apply(Vector3.zero, buf, 1, 0.1f, 1f), "first call snaps");
+            Assert.AreEqual(1, tr.Apply(Vector3.zero, buf, Q(1, 2), k_Octagon, 0.1f, 1f), "first call snaps");
             Assert.AreEqual(0f, tr.SecondaryWeight);
 
             for (int i = 0; i < 5; i++)
             {
                 buf[0] = OnCircle(90f);
                 buf[1] = OnCircle(0f);
-                Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, 2, 0.1f, 1f));
+                Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, Q(2, 2, 0), k_Octagon, 0.1f, 1f));
             }
             Assert.AreEqual(0.5f, tr.SecondaryWeight, 1e-4f);
             AssertNear(OnCircle(45f), buf[1], "half way from the primary's direction");
 
             buf[0] = OnCircle(90f);
-            Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, 1, 0.25f, 1f), "still fading out");
+            Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, Q(1, 2), k_Octagon, 0.25f, 1f), "still fading out");
             Assert.AreEqual(0.25f, tr.SecondaryWeight, 1e-4f);
             buf[0] = OnCircle(90f);
-            Assert.AreEqual(1, tr.Apply(Vector3.zero, buf, 1, 0.5f, 1f));
+            Assert.AreEqual(1, tr.Apply(Vector3.zero, buf, Q(1, 2), k_Octagon, 0.5f, 1f));
             Assert.AreEqual(0f, tr.SecondaryWeight);
         }
 
         [Test]
-        public void Transition_PrimaryMovesToAnotherEdge_Glides()
+        public void Transition_NonAdjacentEdge_Glides()
         {
             var tr = new SourceTransition();
             var buf = new Vector3[2];
 
             buf[0] = OnCircle(90f);
-            tr.Apply(Vector3.zero, buf, 1, 0.1f, 1f);
+            tr.Apply(Vector3.zero, buf, Q(1, 2), k_Octagon, 0.1f, 1f);
 
-            buf[0] = OnCircle(0f);                                  // jumps to another edge
-            Assert.AreEqual(1, tr.Apply(Vector3.zero, buf, 1, 0.5f, 1f));
+            buf[0] = OnCircle(0f);                                    // edge 2 → edge 0: not adjacent
+            Assert.AreEqual(1, tr.Apply(Vector3.zero, buf, Q(1, 0), k_Octagon, 0.5f, 1f));
             Assert.IsTrue(tr.IsGliding);
             AssertNear(OnCircle(45f), buf[0], "half way, not jumped");
 
             buf[0] = OnCircle(0f);
-            tr.Apply(Vector3.zero, buf, 1, 0.5f, 1f);
+            tr.Apply(Vector3.zero, buf, Q(1, 0), k_Octagon, 0.5f, 1f);
             Assert.IsFalse(tr.IsGliding);
             AssertNear(OnCircle(0f), buf[0], "arrived");
         }
 
-        [Test]
-        public void Transition_SmallMovesAreFollowedDirectly()
+        [TestCase(2, 2, TestName = "Transition_SameEdge_FollowedDirectly")]
+        [TestCase(2, 3, TestName = "Transition_AdjacentEdge_FollowedDirectly")]
+        [TestCase(0, 7, TestName = "Transition_AdjacentEdgeAcrossIndexZero_FollowedDirectly")]
+        public void Transition_SameOrAdjacentEdge_FollowedDirectly(int fromEdge, int toEdge)
         {
+            // Decided by the edges only: even a large move (e.g. a fast step) is followed directly.
             var tr = new SourceTransition();
             var buf = new Vector3[2];
-            buf[0] = new Vector3(0f, 0f, 2f);
-            tr.Apply(Vector3.zero, buf, 1, 0.02f, 1f);
+            buf[0] = OnCircle(90f);
+            tr.Apply(Vector3.zero, buf, Q(1, fromEdge), k_Octagon, 0.02f, 1f);
 
-            buf[0] = new Vector3(0.1f, 0f, 2f);                     // sliding along the same edge
-            tr.Apply(Vector3.zero, buf, 1, 0.02f, 1f);
+            buf[0] = OnCircle(30f);
+            tr.Apply(Vector3.zero, buf, Q(1, toEdge), k_Octagon, 0.02f, 1f);
 
             Assert.IsFalse(tr.IsGliding);
-            AssertNear(new Vector3(0.1f, 0f, 2f), buf[0]);
+            AssertNear(OnCircle(30f), buf[0]);
         }
 
         [Test]
-        public void Transition_SecondMovesToAnotherWall_GlidesWithoutFading()
+        public void Transition_SecondMovesToNonAdjacentWall_GlidesWithoutFading()
         {
             var tr = new SourceTransition();
             var buf = new Vector3[2];
 
             buf[0] = OnCircle(90f); buf[1] = OnCircle(0f);
-            tr.Apply(Vector3.zero, buf, 2, 0.1f, 1f);                // snaps: both in place
+            tr.Apply(Vector3.zero, buf, Q(2, 2, 0), k_Octagon, 0.1f, 1f); // snaps: both in place
             Assert.AreEqual(1f, tr.SecondaryWeight);
 
-            buf[0] = OnCircle(90f); buf[1] = OnCircle(-90f);          // second source moves to another wall
-            Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, 2, 0.5f, 1f));
+            buf[0] = OnCircle(90f); buf[1] = OnCircle(-90f);          // second source: edge 0 → edge 6
+            Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, Q(2, 2, 6), k_Octagon, 0.5f, 1f));
             Assert.AreEqual(1f, tr.SecondaryWeight, "no volume dip");
             Assert.IsTrue(tr.IsGliding);
             AssertNear(OnCircle(-45f), buf[1], "half way between the walls");
@@ -422,10 +453,10 @@ namespace PolygonAmbience.Tests
             var buf = new Vector3[2];
 
             buf[0] = OnCircle(90f); buf[1] = OnCircle(0f);
-            tr.Apply(Vector3.zero, buf, 2, 0.1f, 1f);
+            tr.Apply(Vector3.zero, buf, Q(2, 2, 0), k_Octagon, 0.1f, 1f);
 
-            buf[0] = OnCircle(0f);                                    // only the former second source remains
-            Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, 1, 0.25f, 1f));
+            buf[0] = OnCircle(0f);                                    // only the one on edge 0 remains
+            Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, Q(1, 0), k_Octagon, 0.25f, 1f));
             Assert.IsFalse(tr.IsGliding, "the remaining source does not move");
             AssertNear(OnCircle(0f), buf[0], "primary stays where the second source was");
             Assert.AreEqual(0.75f, tr.SecondaryWeight, 1e-4f, "the other one fades out");
@@ -439,16 +470,17 @@ namespace PolygonAmbience.Tests
             var buf = new Vector3[2];
 
             buf[0] = left;
-            tr.Apply(Vector3.zero, buf, 1, 0.1f, 1f);
+            tr.Apply(Vector3.zero, buf, Q(1, 4), k_Octagon, 0.1f, 1f);
             buf[0] = left; buf[1] = right;
-            tr.Apply(Vector3.zero, buf, 2, 0.1f, 1f);
+            tr.Apply(Vector3.zero, buf, Q(2, 4, 0), k_Octagon, 0.1f, 1f);
             Vector3 gliding = buf[1];
 
             buf[0] = right; buf[1] = left;                            // equidistant: order flips
-            tr.Apply(Vector3.zero, buf, 2, 0.1f, 1f);
+            tr.Apply(Vector3.zero, buf, Q(2, 0, 4), k_Octagon, 0.1f, 1f);
 
             AssertNear(left, buf[0], "primary stays on the left");
             Assert.Less(Vector3.Angle(buf[1], gliding), 30f, "second keeps fading in from where it was");
+            Assert.IsFalse(tr.IsGliding, "a role flip is not an edge jump");
         }
     }
 }

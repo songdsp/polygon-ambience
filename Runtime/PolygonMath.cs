@@ -365,6 +365,32 @@ namespace PolygonAmbience
         public static bool FacesPoint(Vector2 a, Vector2 b, Vector2 p, float orientation) =>
             Cross(b - a, p - a) * orientation < 0f;
 
+        /// <summary>
+        /// True if edges a and b are the same edge or share a vertex (zero-length edges in between are skipped).
+        /// A source moving between such edges moves continuously; between other edges it jumps.
+        /// </summary>
+        public static bool EdgesTouch(ReadOnlySpan<Vector2> poly, int a, int b)
+        {
+            int n = poly.Length;
+            if (a == b)
+                return true;
+            if (a < 0 || b < 0 || a >= n || b >= n)
+                return false;
+            return NextNonDegenerateEdge(poly, a) == b || NextNonDegenerateEdge(poly, b) == a;
+        }
+
+        static int NextNonDegenerateEdge(ReadOnlySpan<Vector2> poly, int edge)
+        {
+            int n = poly.Length;
+            for (int step = 1; step < n; step++)
+            {
+                int e = (edge + step) % n;
+                if (!IsDegenerate(poly, e))
+                    return e;
+            }
+            return (edge + 1) % n;
+        }
+
         static SourceCandidate NearestOnEdge(ReadOnlySpan<Vector2> poly, int edge, Vector2 p)
         {
             ClosestPointOnSegment(poly[edge], poly[(edge + 1) % poly.Length], p, out Vector2 q);

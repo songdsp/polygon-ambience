@@ -194,7 +194,7 @@ namespace PolygonAmbience.Wwise
 
             Vector3 listenerPos = listener.position;
             m_LastQuery = m_Area.Query(listenerPos, m_Sources);
-            int count = m_Transition.Apply(listenerPos, m_Sources, m_LastQuery.SourceCount, Time.deltaTime,
+            int count = m_Transition.Apply(listenerPos, m_Sources, m_LastQuery, m_Area.WorldPolygonXZ, Time.deltaTime,
                 m_Area.TransitionTime);
             m_LastPositionCount = count;
             if (count == 0)

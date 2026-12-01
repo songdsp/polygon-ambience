@@ -17,6 +17,12 @@ namespace PolygonAmbience
         /// <summary>Number of world positions written to the caller's buffer.</summary>
         public int SourceCount;
 
+        /// <summary>Edge (i = vertex i → i+1 of <see cref="PolygonAmbienceArea.WorldPolygonXZ"/>) of source 0, or -1.</summary>
+        public int PrimaryEdge;
+
+        /// <summary>Edge of source 1, or -1.</summary>
+        public int SecondaryEdge;
+
         public bool IsInside => SignedDistance < 0f;
     }
 
@@ -168,7 +174,13 @@ namespace PolygonAmbience
         public PolygonAmbienceQuery Query(Vector3 listenerWorld, Span<Vector3> worldSources)
         {
             EnsureCache();
-            var query = new PolygonAmbienceQuery { SignedDistance = float.PositiveInfinity, SpatialBlend = 1f };
+            var query = new PolygonAmbienceQuery
+            {
+                SignedDistance = float.PositiveInfinity,
+                SpatialBlend = 1f,
+                PrimaryEdge = -1,
+                SecondaryEdge = -1,
+            };
             if (m_WorldXZ.Length < PolygonShape.MinVertices)
                 return query;
 
@@ -189,6 +201,10 @@ namespace PolygonAmbience
                 worldSources[i] = new Vector3(s.x, listenerWorld.y, s.y);
             }
             query.SourceCount = count;
+            if (count > 0)
+                query.PrimaryEdge = m_Results[0].EdgeIndex;
+            if (count > 1)
+                query.SecondaryEdge = m_Results[1].EdgeIndex;
             return query;
         }
 

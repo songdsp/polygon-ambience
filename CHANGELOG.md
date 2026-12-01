@@ -9,7 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `PolygonAmbienceWwiseEmitter` (assembly `PolygonAmbience.Wwise`, compiled only when `WWISE_2024_OR_LATER` is defined): loads a bank, posts a looping event, sends the polygon sources with `SetMultiplePositions` (MultiDirections) and drives a Spatial Mix RTPC (0 = 2D inside … 100 = 3D), an optional Volume RTPC (100 at the boundary … 0 at the falloff distance) and an optional Secondary RTPC (0 = one source … 100 = both sides of a notch).
 - Source transitions (`SourceTransition`, Area field `Transition Time`): when the listener enters / leaves a notch
   the second position glides in from (or out to) the primary source's direction and its 0–1 weight is sent to the
-  middleware; when any source moves to another edge (its position jumps) it glides around the listener from the old
+  middleware; when a source moves to an edge that is not the same as or adjacent to its previous edge (decided by edge
+  index, e.g. from one notch mouth to another) it glides around the listener from the old
   to the new position instead of jumping. One voice never jumps.
 - Menu item GameObject → Audio → Polygon Ambience Area (Wwise).
 - `PolygonAmbienceArea` component: built-in shape (upper half of a regular hexagon + lower half of a pentagram with its two tips) or `PolygonShape` asset, per-axis size in meters, world-space

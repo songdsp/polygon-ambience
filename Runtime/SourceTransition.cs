@@ -10,20 +10,19 @@ namespace PolygonAmbience
     /// <item><b>Source count changes</b> (entering / leaving a notch): <see cref="SecondaryWeight"/> moves linearly
     /// between 0 and 1 over the transition time, and the second position glides around the listener from the primary
     /// source's direction to its own (or back). At weight 0 both positions coincide and sound like one source.</item>
-    /// <item><b>A source moves to another edge</b> (its position jumps, e.g. to another notch wall or across the
-    /// shape's medial axis): it glides around the listener from where it was to the new position over the same time.
-    /// Sliding along an edge or around a convex corner is continuous and is followed directly.</item>
+    /// <item><b>A source moves to another edge</b>: decided by edge index, not by distance. The same edge or an edge
+    /// sharing a vertex with the previous one is continuous and is followed directly. Any other edge is a jump (e.g.
+    /// from one notch's mouth to another's): the source glides around the listener from where it was heard to the new
+    /// position over the transition time.</item>
     /// </list>
     /// Audio backends send <see cref="SecondaryWeight"/> to the middleware (e.g. a Wwise RTPC driving volume).
     /// </summary>
     public sealed class SourceTransition
     {
-        /// <summary>A source moving more than this in one frame is treated as a switch to another edge.</summary>
-        public const float JumpDistance = 0.25f;
-
         struct Slot
         {
             public bool Valid;
+            public int Edge;        // edge the target lies on
             public Vector3 Target;  // latest position from the query
             public Vector3 From;    // where the current glide started
             public float T;         // glide progress, 1 = settled on Target
@@ -38,7 +37,7 @@ namespace PolygonAmbience
         /// <summary>0 = one source, 1 = second source fully in place.</summary>
         public float SecondaryWeight => m_Weight;
 
-        /// <summary>True while a source glides to another edge.</summary>
+        /// <summary>True while a source glides to a non-adjacent edge.</summary>
         public bool IsGliding => (m_Primary.Valid && m_Primary.T < 1f) ||
                                  (m_Secondary.Valid && m_Weight > 0f && m_Secondary.T < 1f);
 
@@ -55,13 +54,16 @@ namespace PolygonAmbience
         /// The first call snaps to the current state (no transition when the emitter starts).
         /// </summary>
         /// <param name="listener">Listener world position.</param>
-        /// <param name="sources">Source buffer (length ≥ 2). Overwritten with the positions to use.</param>
-        /// <param name="count">Source count from the query.</param>
+        /// <param name="sources">Source buffer from the query (length ≥ 2). Overwritten with the positions to use.</param>
+        /// <param name="query">The query result: source count and the edge of each source.</param>
+        /// <param name="polygon">The polygon the edge indices refer to (<see cref="PolygonAmbienceArea.WorldPolygonXZ"/>).</param>
         /// <param name="deltaTime">Frame time in seconds.</param>
         /// <param name="transitionTime">Seconds for a full transition; ≤ 0 switches instantly.</param>
         /// <returns>Number of positions to use (0, 1 or 2).</returns>
-        public int Apply(Vector3 listener, Span<Vector3> sources, int count, float deltaTime, float transitionTime)
+        public int Apply(Vector3 listener, Span<Vector3> sources, in PolygonAmbienceQuery query,
+            ReadOnlySpan<Vector2> polygon, float deltaTime, float transitionTime)
         {
+            int count = query.SourceCount;
             if (count <= 0 || sources.Length == 0)
                 return 0;
 
@@ -69,30 +71,42 @@ namespace PolygonAmbience
             float step = transitionTime > 0f ? deltaTime / transitionTime : 1f;
             bool present = count >= 2 && sources.Length >= 2;
             Vector3 rawPrimary = sources[0];
+            int primaryEdge = query.PrimaryEdge;
             Vector3 rawSecondary = present ? sources[1] : default;
+            int secondaryEdge = present ? query.SecondaryEdge : -1;
 
             if (!snap && m_Secondary.Valid)
             {
                 if (present)
                 {
-                    // Keep the roles stable: on a notch bisector both sources are equidistant and the query's order
-                    // can flip from frame to frame.
-                    float keep = (rawPrimary - m_Primary.Target).sqrMagnitude + (rawSecondary - m_Secondary.Target).sqrMagnitude;
-                    float swap = (rawPrimary - m_Secondary.Target).sqrMagnitude + (rawSecondary - m_Primary.Target).sqrMagnitude;
-                    if (swap < keep)
+                    // Keep the roles: match each source to the slot whose edge it is on (or next to). On a notch
+                    // bisector both are equidistant and the query's order can flip from frame to frame.
+                    int keep = Touch(polygon, primaryEdge, m_Primary.Edge) + Touch(polygon, secondaryEdge, m_Secondary.Edge);
+                    int swap = Touch(polygon, primaryEdge, m_Secondary.Edge) + Touch(polygon, secondaryEdge, m_Primary.Edge);
+                    if (swap > keep || (swap == keep &&
+                        (rawPrimary - m_Secondary.Target).sqrMagnitude + (rawSecondary - m_Primary.Target).sqrMagnitude <
+                        (rawPrimary - m_Primary.Target).sqrMagnitude + (rawSecondary - m_Secondary.Target).sqrMagnitude))
+                    {
                         (rawPrimary, rawSecondary) = (rawSecondary, rawPrimary);
+                        (primaryEdge, secondaryEdge) = (secondaryEdge, primaryEdge);
+                    }
                 }
-                else if (m_Weight > 0f &&
-                         (rawPrimary - m_Secondary.Target).sqrMagnitude < (rawPrimary - m_Primary.Target).sqrMagnitude)
+                else if (m_Weight > 0f)
                 {
-                    // The one remaining source is where the second one was: swap the slots so the other one fades out.
-                    (m_Primary, m_Secondary) = (m_Secondary, m_Primary);
+                    // One source left. If it is the one that was second, swap the slots so the other one fades out.
+                    int onPrimary = Touch(polygon, primaryEdge, m_Primary.Edge);
+                    int onSecondary = Touch(polygon, primaryEdge, m_Secondary.Edge);
+                    if (onSecondary > onPrimary || (onSecondary == onPrimary &&
+                        (rawPrimary - m_Secondary.Target).sqrMagnitude < (rawPrimary - m_Primary.Target).sqrMagnitude))
+                    {
+                        (m_Primary, m_Secondary) = (m_Secondary, m_Primary);
+                    }
                 }
             }
 
-            Retarget(ref m_Primary, rawPrimary, snap);
+            Retarget(ref m_Primary, rawPrimary, primaryEdge, snap, polygon);
             if (present)
-                Retarget(ref m_Secondary, rawSecondary, snap || m_Weight <= 0f); // appearing: the weight fade covers it
+                Retarget(ref m_Secondary, rawSecondary, secondaryEdge, snap || m_Weight <= 0f, polygon); // appearing: the weight fade covers it
 
             float target = present ? 1f : 0f;
             m_Weight = snap ? target : Mathf.MoveTowards(m_Weight, target, step);
@@ -112,19 +126,23 @@ namespace PolygonAmbience
             return 2;
         }
 
-        static void Retarget(ref Slot slot, Vector3 position, bool snap)
+        static int Touch(ReadOnlySpan<Vector2> polygon, int a, int b) =>
+            PolygonMath.EdgesTouch(polygon, a, b) ? 1 : 0;
+
+        static void Retarget(ref Slot slot, Vector3 position, int edge, bool snap, ReadOnlySpan<Vector2> polygon)
         {
             if (snap || !slot.Valid)
             {
-                slot = new Slot { Valid = true, Target = position, From = position, T = 1f, Display = position };
+                slot = new Slot { Valid = true, Edge = edge, Target = position, From = position, T = 1f, Display = position };
                 return;
             }
-            if ((position - slot.Target).sqrMagnitude > JumpDistance * JumpDistance)
+            if (!PolygonMath.EdgesTouch(polygon, slot.Edge, edge))
             {
-                // Switched to another edge: glide from what is heard now.
+                // Jumped to a non-adjacent edge: glide from what is heard now.
                 slot.From = slot.Display;
                 slot.T = 0f;
             }
+            slot.Edge = edge;
             slot.Target = position;
         }
 

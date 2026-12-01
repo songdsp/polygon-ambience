@@ -140,7 +140,7 @@ namespace PolygonAmbience
                 m_ListenerName = listener.name;
                 m_LastQuery = m_Area.Query(listener.position, m_Sources);
                 // Same transitions as the audio backends: beams glide instead of jumping.
-                m_VisibleSources = m_Transition.Apply(listener.position, m_Sources, m_LastQuery.SourceCount,
+                m_VisibleSources = m_Transition.Apply(listener.position, m_Sources, m_LastQuery, m_Area.WorldPolygonXZ,
                     Time.deltaTime, m_Area.TransitionTime);
             }
 
