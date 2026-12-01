@@ -1,0 +1,22 @@
+{
+    "name": "PolygonAmbience.Wwise",
+    "rootNamespace": "PolygonAmbience.Wwise",
+    "references": [
+        "PolygonAmbience",
+        "AK.Wwise.Unity.API",
+        "AK.Wwise.Unity.API.WwiseTypes",
+        "AK.Wwise.Unity.MonoBehaviour"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "WWISE_2024_OR_LATER",
+        "!UNITY_SERVER"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

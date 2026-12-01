@@ -1,0 +1,23 @@
+{
+    "name": "PolygonAmbience.Wwise.Editor",
+    "rootNamespace": "PolygonAmbience.Wwise.Editor",
+    "references": [
+        "PolygonAmbience",
+        "PolygonAmbience.Editor",
+        "PolygonAmbience.Wwise"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "WWISE_2024_OR_LATER",
+        "!UNITY_SERVER"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
