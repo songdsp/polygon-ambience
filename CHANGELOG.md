@@ -7,7 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 - `PolygonAmbienceWwiseEmitter` (assembly `PolygonAmbience.Wwise`, compiled only when `WWISE_2024_OR_LATER` is defined): loads a bank, posts a looping event, sends the polygon sources with `SetMultiplePositions` (MultiDirections) and drives a Spatial Mix RTPC (0 = 2D inside … 100 = 3D), an optional Volume RTPC (100 at the boundary … 0 at the falloff distance) and an optional Secondary RTPC (0 = one source … 100 = both sides of a notch).
-- Second-source transition (`SecondarySourceBlend`, Area field `Secondary Transition Time`): when the listener enters a notch the second position glides from the primary source's direction to its own over the transition time (and back when leaving), and its 0–1 weight is sent to the middleware, so one voice never jumps.
+- Second-source transition (`SecondarySourceBlend`, Area field `Secondary Transition Time`): when the listener enters a notch the second position glides from the primary source's direction to its own over the transition time (and back when leaving), and its 0–1 weight is sent to the middleware, so one voice never jumps. When the second source moves to another wall
+  (another notch), it fades out at the old place before fading in at the new one.
 - Menu item GameObject → Audio → Polygon Ambience Area (Wwise).
 - `PolygonAmbienceArea` component: built-in shape (upper half of a regular hexagon + lower half of a pentagram with its two tips) or `PolygonShape` asset, per-axis size in meters, world-space
   query API (`Query`) returning signed distance, 2D/3D spatial blend and boundary source positions; gizmo outline.
@@ -19,9 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   secondary) and a HUD readout, driven by the debug listener.
 - Menus: `GameObject → Audio → Polygon Ambience Area` and `Component → Audio → Polygon Ambience → Polygon Ambience Area`.
 - `PolygonMath`: allocation-free point-in-polygon, signed distance, notch detection and boundary source selection.
-  Notches are precomputed with the shape: the boundary is cut at convex vertices, and edges joined only by reflex
-  vertices form one notch. Per query, the two nearest edges are found; if they belong to the same notch both give a
-  source, otherwise only the nearest edge does.
+  Notches are precomputed with the shape: the boundary is cut at convex vertices; a piece of two or more edges is a
+  notch whose side walls are its first and last edge. Per query, a listener outside the polygon that stands in a
+  notch's mouth (on the outer side of both side walls) and can see both walls gets two sources, the nearest point on
+  each wall; otherwise one source, the nearest boundary point. Overlapping mouths: smallest summed distance wins.
 - `DefaultShapeGenerator`: the built-in half hexagon + half star (star inner ratio adjustable, three notches).
 - EditMode tests covering the default shape, notch detection, C-shape, scaling, degenerate input, the secondary blend, shape normalization and area queries
   (transform position / rotation / scale, blend ramp, asset changes).

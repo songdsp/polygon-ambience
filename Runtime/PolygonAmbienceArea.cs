@@ -72,7 +72,7 @@ namespace PolygonAmbience
         [NonSerialized] Vector2[] m_WorldXZ = Array.Empty<Vector2>();
         [NonSerialized] Vector3[] m_WorldGizmo = Array.Empty<Vector3>();
         [NonSerialized] bool[] m_IsNotch = Array.Empty<bool>();
-        [NonSerialized] int[] m_EdgeChain = Array.Empty<int>();
+        [NonSerialized] Notch[] m_Notches = Array.Empty<Notch>();
         [NonSerialized] int m_NotchCount;
         readonly SourceCandidate[] m_Results = new SourceCandidate[MaxSupportedSources];
         readonly Vector3[] m_GizmoSources = new Vector3[MaxSupportedSources];
@@ -125,15 +125,15 @@ namespace PolygonAmbience
         }
 
         /// <summary>
-        /// Per-edge notch ids of <see cref="WorldPolygonXZ"/> (edge i = vertex i → i+1). Two edges with the same id
-        /// belong to the same notch.
+        /// Notches of <see cref="WorldPolygonXZ"/> (precomputed with the shape). Standing in a notch's mouth and
+        /// seeing both of its side walls gives two sources.
         /// </summary>
-        public ReadOnlySpan<int> EdgeChains
+        public ReadOnlySpan<Notch> Notches
         {
             get
             {
                 EnsureCache();
-                return m_EdgeChain;
+                return m_Notches.AsSpan(0, m_NotchCount);
             }
         }
 
@@ -160,9 +160,9 @@ namespace PolygonAmbience
         /// <summary>
         /// Evaluates the zone for a listener. Writes source positions (world space, at the listener's height, nearest
         /// first) into <paramref name="worldSources"/>.
-        /// Outside: the nearest point on the nearest edge, plus the nearest point on the second-nearest edge when the
-        /// two edges form a notch. Inside: exactly one source (the nearest boundary point), which keeps the 3D
-        /// position continuous when the listener crosses the boundary.
+        /// Outside, in the mouth of a notch with both side walls visible: the nearest point on each wall.
+        /// Otherwise (and always inside): one source, the nearest boundary point, which keeps the 3D position
+        /// continuous when the listener crosses the boundary.
         /// </summary>
         public PolygonAmbienceQuery Query(Vector3 listenerWorld, Span<Vector3> worldSources)
         {
@@ -180,7 +180,7 @@ namespace PolygonAmbience
                 : Mathf.Clamp01(Mathf.Max(query.SignedDistance, 0f) / m_BlendDistance);
 
             Span<SourceCandidate> results = inside ? m_Results.AsSpan(0, 1) : m_Results;
-            int count = PolygonMath.FindSources(m_WorldXZ, m_EdgeChain, p, results);
+            int count = PolygonMath.FindSources(m_WorldXZ, Notches, p, results);
             count = Mathf.Min(count, worldSources.Length);
             for (int i = 0; i < count; i++)
             {
@@ -219,7 +219,7 @@ namespace PolygonAmbience
                 m_WorldXZ = new Vector2[n];
                 m_WorldGizmo = new Vector3[n];
                 m_IsNotch = new bool[n];
-                m_EdgeChain = new int[n];
+                m_Notches = new Notch[n / 2 + 1];
             }
 
             for (int i = 0; i < n; i++)
@@ -232,31 +232,12 @@ namespace PolygonAmbience
 
             // The shape is fixed during play, so the notches are found once here, not per query.
             PolygonMath.FindNotchVertices(m_WorldXZ, m_IsNotch);
-            PolygonMath.BuildNotchChains(m_WorldXZ, m_IsNotch, m_EdgeChain);
-            m_NotchCount = CountNotches(m_IsNotch, m_EdgeChain);
+            m_NotchCount = PolygonMath.FindNotches(m_WorldXZ, m_IsNotch, m_Notches);
 
             m_CachedMatrix = matrix;
             m_CachedAsset = m_ShapeAsset;
             m_CachedAssetVersion = m_ShapeAsset != null ? m_ShapeAsset.Version : -1;
             m_Dirty = false;
-        }
-
-        /// <summary>A notch = a chain of edges joined by notch vertices; count the chains that contain one.</summary>
-        static int CountNotches(bool[] isNotch, int[] edgeChain)
-        {
-            // Vertex i joins edges i-1 and i, which share a chain; count each chain once.
-            var seen = new bool[edgeChain.Length + 1];
-            int count = 0;
-            for (int i = 0; i < isNotch.Length; i++)
-            {
-                int chain = edgeChain[i];
-                if (isNotch[i] && chain >= 0 && chain < seen.Length && !seen[chain])
-                {
-                    seen[chain] = true;
-                    count++;
-                }
-            }
-            return count;
         }
 
         static Vector2 ClampSize(Vector2 size) => new Vector2(Mathf.Max(0.01f, size.x), Mathf.Max(0.01f, size.y));
@@ -288,13 +269,28 @@ namespace PolygonAmbience
         {
             DrawOutline(1f);
 
-            // Notch vertices: where a second source can appear.
+            // Notch vertices, and each notch's mouth: the two side walls extended outward. Standing between the two
+            // rays (and seeing both walls) gives two sources.
             ReadOnlySpan<Vector3> outline = WorldOutline;
             Gizmos.color = SecondarySourceColor;
             for (int i = 0; i < outline.Length && i < m_IsNotch.Length; i++)
             {
                 if (m_IsNotch[i])
                     Gizmos.DrawWireCube(outline[i], Vector3.one * 0.3f);
+            }
+
+            int n = outline.Length;
+            float rayLength = Mathf.Max(m_Size.x, m_Size.y);
+            Color mouth = SecondarySourceColor;
+            mouth.a = 0.5f;
+            Gizmos.color = mouth;
+            foreach (Notch notch in Notches)
+            {
+                // First wall a→b runs into the notch: extend backwards from a. Last wall a→b runs out: extend from b.
+                Vector3 a0 = outline[notch.FirstWall], b0 = outline[(notch.FirstWall + 1) % n];
+                Vector3 a1 = outline[notch.LastWall], b1 = outline[(notch.LastWall + 1) % n];
+                Gizmos.DrawLine(a0, a0 + (a0 - b0).normalized * rayLength);
+                Gizmos.DrawLine(b1, b1 + (b1 - a1).normalized * rayLength);
             }
         }
 

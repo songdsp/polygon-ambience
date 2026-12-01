@@ -93,7 +93,7 @@ namespace PolygonAmbience.Editor
                 int notches = ((PolygonAmbienceArea)target).NotchCount;
                 EditorGUILayout.LabelField("Notches", notches == 0
                     ? "0 (convex: always one source)"
-                    : $"{notches} (two sources when the nearest two edges are a notch's sides)");
+                    : $"{notches} (two sources when standing in a notch's mouth, seeing both walls)");
 
                 Transform listener = ((PolygonAmbienceArea)target).ResolveDebugListener();
                 if (listener == null)

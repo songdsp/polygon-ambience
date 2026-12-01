@@ -39,12 +39,18 @@ namespace PolygonAmbience.Tests
             return flags;
         }
 
+        static Notch[] NotchList(Vector2[] poly)
+        {
+            var buffer = new Notch[poly.Length / 2 + 1];
+            int count = PolygonMath.FindNotches(poly, Notches(poly), buffer);
+            Array.Resize(ref buffer, count);
+            return buffer;
+        }
+
         static SourceCandidate[] Find(Vector2[] poly, Vector2 p, int maxResults = 2)
         {
-            var chains = new int[poly.Length];
-            PolygonMath.BuildNotchChains(poly, Notches(poly), chains);
             var results = new SourceCandidate[maxResults];
-            int count = PolygonMath.FindSources(poly, chains, p, results);
+            int count = PolygonMath.FindSources(poly, NotchList(poly), p, results);
             Array.Resize(ref results, count);
             return results;
         }
@@ -88,23 +94,28 @@ namespace PolygonAmbience.Tests
         }
 
         [Test]
-        public void NotchChains_StarNotchesAreSeparate_CWallsShareOne()
+        public void FindNotches_StarNotchWalls_CArmsAsWalls()
+        {
+            Notch[] star = NotchList(DefaultShape());
+            Assert.AreEqual(3, star.Length);
+            Assert.AreEqual((3, 4), (star[0].FirstWall, star[0].LastWall), "side notch v4");
+            Assert.AreEqual((5, 6), (star[1].FirstWall, star[1].LastWall), "notch between the tips v6");
+            Assert.AreEqual((7, 8), (star[2].FirstWall, star[2].LastWall), "side notch v8");
+
+            Notch[] c = NotchList(CShape());
+            Assert.AreEqual(1, c.Length, "the C opening is one notch");
+            Assert.AreEqual((2, 4), (c[0].FirstWall, c[0].LastWall), "side walls are the arms, the back wall is between");
+        }
+
+        [Test]
+        public void InMouth_BetweenTheWallLines()
         {
             var shape = DefaultShape();
-            var chains = new int[shape.Length];
-            PolygonMath.BuildNotchChains(shape, Notches(shape), chains);
-            Assert.AreEqual(chains[3], chains[4], "notch at v4 joins E3 and E4");
-            Assert.AreEqual(chains[5], chains[6], "notch at v6 joins E5 and E6");
-            Assert.AreEqual(chains[7], chains[8], "notch at v8 joins E7 and E8");
-            Assert.AreNotEqual(chains[4], chains[5], "tip v5 is convex and separates them");
-            Assert.AreNotEqual(chains[0], chains[1], "hexagon edges are separate");
+            Notch middle = NotchList(shape)[1];
 
-            var c = CShape();
-            var cChains = new int[c.Length];
-            PolygonMath.BuildNotchChains(c, Notches(c), cChains);
-            Assert.AreEqual(cChains[2], cChains[3], "lower arm inner wall + back wall");
-            Assert.AreEqual(cChains[3], cChains[4], "back wall + upper arm inner wall");
-            Assert.AreNotEqual(cChains[1], cChains[2], "outer corner (10,4) is convex");
+            Assert.IsTrue(PolygonMath.InMouth(shape, middle, new Vector2(0f, -6f), 1f), "below the notch, between the tips");
+            Assert.IsFalse(PolygonMath.InMouth(shape, middle, new Vector2(0f, 9f), 1f), "above the hexagon");
+            Assert.IsFalse(PolygonMath.InMouth(shape, middle, new Vector2(12f, -2f), 1f), "far right, beside the side notch");
         }
 
         // ---------- Inside / outside ----------
@@ -178,16 +189,64 @@ namespace PolygonAmbience.Tests
         }
 
         [Test]
-        public void NearestTwoEdgesNotANotch_OneSourceEvenIfNotchIsClose()
+        public void BeyondTip_InSideNotchMouth_TipPlusVisibleWall()
         {
-            // Beyond the lower-left tip: nearest edges are the tip's (convex) edges.
+            // Beyond the lower-left tip p looks into a notch mouth: one wall's nearest point is the tip itself, the
+            // other is the far wall of that notch.
             var shape = DefaultShape();
             Vector2 tip = shape[5];
 
             var sources = Find(shape, tip + tip.normalized * 2f);
 
-            Assert.AreEqual(1, sources.Length);
-            AssertClose(tip, sources[0].Point);
+            Assert.AreEqual(2, sources.Length);
+            AssertClose(tip, sources[0].Point, "nearest source at the tip");
+        }
+
+        [TestCase(-1.5f, -6f)]
+        [TestCase(-2.5f, -8f)]
+        [TestCase(1.5f, -6f)]
+        [TestCase(0f, -10f)]
+        public void InMiddleNotchMouth_OffAxis_TwoSourcesOnItsWalls(float x, float y)
+        {
+            var shape = DefaultShape();
+
+            var sources = Find(shape, new Vector2(x, y));
+
+            Assert.AreEqual(2, sources.Length);
+            CollectionAssert.AreEquivalent(new[] { 5, 6 }, new[] { sources[0].EdgeIndex, sources[1].EdgeIndex });
+        }
+
+        [Test]
+        public void BesideHexagon_NoSecondSource()
+        {
+            // The case that broke the "neighbouring edges" idea: next to the hexagon's left corner.
+            var shape = DefaultShape();
+            for (float y = 1.5f; y <= 8f; y += 0.5f) // above the extension of the side notch wall E3
+            for (float x = -14f; x <= -8.5f; x += 0.5f)
+                Assert.AreEqual(1, Find(shape, new Vector2(x, y)).Length, $"at ({x}, {y})");
+        }
+
+        [Test]
+        public void HiddenWall_NeverUsed()
+        {
+            // Every two-source answer around the shape must use walls the listener can see.
+            var shape = DefaultShape();
+            for (float x = -14f; x <= 14f; x += 0.5f)
+            for (float y = -14f; y <= 12f; y += 0.5f)
+            {
+                var p = new Vector2(x, y);
+                foreach (var s in Find(shape, p))
+                    Assert.IsTrue(PolygonMath.IsVisible(shape, p, s.Point, s.EdgeIndex), $"hidden source at {p}");
+            }
+        }
+
+        [Test]
+        public void DefaultShape_MirroredListener_SameSourceCount()
+        {
+            var shape = DefaultShape();
+            for (float x = 0.25f; x <= 12f; x += 0.5f)
+            for (float y = -12f; y <= 10f; y += 0.5f)
+                Assert.AreEqual(Find(shape, new Vector2(x, y)).Length, Find(shape, new Vector2(-x, y)).Length, $"at ±{x}, {y}");
         }
 
         [Test]
@@ -302,6 +361,34 @@ namespace PolygonAmbience.Tests
             Assert.AreEqual(0.25f, blend.Weight, 1e-4f);
             Assert.AreEqual(1, blend.Apply(listener, buf, 1, 0.5f, 1f));
             Assert.AreEqual(0f, blend.Weight);
+        }
+
+        [Test]
+        public void SecondaryBlend_JumpToOtherWall_FadesOutThenIn()
+        {
+            var blend = new SecondarySourceBlend();
+            Vector3 listener = Vector3.zero;
+            Vector3 primary = new Vector3(0f, 0f, 2f), wallA = new Vector3(2f, 0f, 0f), wallB = new Vector3(-2f, 0f, 0f);
+            var buf = new Vector3[2];
+
+            buf[0] = primary; buf[1] = wallA;
+            blend.Apply(listener, buf, 2, 0.1f, 1f);                  // first call snaps: wall A fully in
+            Assert.AreEqual(1f, blend.Weight);
+
+            buf[0] = primary; buf[1] = wallB;                         // second source moves to another wall
+            Assert.AreEqual(2, blend.Apply(listener, buf, 2, 0.5f, 1f));
+            Assert.IsTrue(blend.IsSwitching);
+            Assert.AreEqual(0.5f, blend.Weight, 1e-4f, "fading out first");
+            Assert.Less(Vector3.Distance(buf[1], wallB), Vector3.Distance(buf[1], wallA) + 4f);
+            Assert.Greater(buf[1].x, -0.01f, "still on wall A's side, not jumped to B");
+
+            buf[0] = primary; buf[1] = wallB;
+            Assert.AreEqual(1, blend.Apply(listener, buf, 2, 0.5f, 1f), "faded out");
+            Assert.IsFalse(blend.IsSwitching);
+
+            buf[0] = primary; buf[1] = wallB;
+            Assert.AreEqual(2, blend.Apply(listener, buf, 2, 1f, 1f), "fades in at wall B");
+            Assert.That((buf[1] - wallB).magnitude, Is.LessThan(1e-3f));
         }
 
         [Test]

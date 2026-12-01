@@ -44,10 +44,18 @@ namespace PolygonAmbience
         // Edge debug
         readonly LineRenderer[] m_EdgeHighlights = new LineRenderer[2];
         float[] m_EdgeDistances = Array.Empty<float>();
+        Vector2[] m_EdgeClosest = Array.Empty<Vector2>();
         int[] m_EdgeClosestVertex = Array.Empty<int>(); // -1 = interior point, else the vertex it clamps to
         bool[] m_EdgeFacesListener = Array.Empty<bool>(); // listener on the outer side of the edge
         int m_NearestEdge = -1;
         int m_SecondEdge = -1;
+        int m_ChosenNotch = -1;
+        int m_DebugSourceCount;
+        // Per notch: listener in the mouth, first / last wall visible, summed wall distance.
+        bool[] m_NotchInMouth = Array.Empty<bool>();
+        bool[] m_NotchFirstVisible = Array.Empty<bool>();
+        bool[] m_NotchLastVisible = Array.Empty<bool>();
+        float[] m_NotchScore = Array.Empty<float>();
         readonly System.Text.StringBuilder m_Panel = new System.Text.StringBuilder();
 
         void OnEnable()
@@ -153,10 +161,11 @@ namespace PolygonAmbience
             UpdateEdgeDebug(listener);
         }
 
-        /// <summary>Same nearest-two-edges search as <see cref="PolygonMath.FindSources"/>, kept for display.</summary>
+        /// <summary>Collects what <see cref="PolygonMath.FindSources"/> looks at, plus its real decision, for display.</summary>
         void UpdateEdgeDebug(Transform listener)
         {
             ReadOnlySpan<Vector2> poly = m_Area.WorldPolygonXZ;
+            ReadOnlySpan<Notch> notches = m_Area.Notches;
             int n = poly.Length;
             if (m_EdgeDistances.Length != n)
             {
@@ -164,38 +173,49 @@ namespace PolygonAmbience
                 m_EdgeClosestVertex = new int[n];
                 m_EdgeFacesListener = new bool[n];
             }
-            m_NearestEdge = m_SecondEdge = -1;
+            if (m_NotchInMouth.Length != notches.Length)
+            {
+                m_NotchInMouth = new bool[notches.Length];
+                m_NotchFirstVisible = new bool[notches.Length];
+                m_NotchLastVisible = new bool[notches.Length];
+                m_NotchScore = new float[notches.Length];
+            }
+            m_NearestEdge = m_SecondEdge = m_ChosenNotch = -1;
+            m_DebugSourceCount = 0;
 
             bool active = m_ShowEdgeDebug && listener != null && n >= 3;
             if (active)
             {
                 var p = new Vector2(listener.position.x, listener.position.z);
                 float orientation = Mathf.Sign(PolygonMath.SignedArea(poly));
-                float best = float.PositiveInfinity, second = float.PositiveInfinity;
+                if (m_EdgeClosest.Length != n)
+                    m_EdgeClosest = new Vector2[n];
+                Vector2[] closest = m_EdgeClosest;
                 for (int i = 0; i < n; i++)
                 {
                     Vector2 a = poly[i], b = poly[(i + 1) % n];
-                    float t = PolygonMath.ClosestPointOnSegment(a, b, p, out Vector2 q);
-                    float d = (q - p).magnitude;
-                    m_EdgeDistances[i] = d;
+                    float t = PolygonMath.ClosestPointOnSegment(a, b, p, out closest[i]);
+                    m_EdgeDistances[i] = (closest[i] - p).magnitude;
                     m_EdgeClosestVertex[i] = t <= 1e-4f ? i : t >= 1f - 1e-4f ? (i + 1) % n : -1;
-                    Vector2 ab = b - a, ap = p - a;
-                    m_EdgeFacesListener[i] = (ab.x * ap.y - ab.y * ap.x) * orientation < 0f;
-                    if ((b - a).sqrMagnitude < 1e-12f)
-                        continue;
-                    if (d < best)
-                    {
-                        second = best;
-                        m_SecondEdge = m_NearestEdge;
-                        best = d;
-                        m_NearestEdge = i;
-                    }
-                    else if (d < second)
-                    {
-                        second = d;
-                        m_SecondEdge = i;
-                    }
+                    m_EdgeFacesListener[i] = PolygonMath.FacesPoint(a, b, p, orientation);
                 }
+
+                for (int k = 0; k < notches.Length; k++)
+                {
+                    Notch notch = notches[k];
+                    m_NotchInMouth[k] = PolygonMath.InMouth(poly, notch, p, orientation);
+                    m_NotchFirstVisible[k] = PolygonMath.IsVisible(poly, p, closest[notch.FirstWall], notch.FirstWall);
+                    m_NotchLastVisible[k] = PolygonMath.IsVisible(poly, p, closest[notch.LastWall], notch.LastWall);
+                    m_NotchScore[k] = m_EdgeDistances[notch.FirstWall] + m_EdgeDistances[notch.LastWall];
+                }
+
+                // The real decision (inside the polygon the Area only asks for one source).
+                Span<SourceCandidate> results = stackalloc SourceCandidate[2];
+                bool inside = PolygonMath.ContainsPoint(poly, p);
+                m_DebugSourceCount = PolygonMath.FindSources(poly, notches, p, inside ? results.Slice(0, 1) : results,
+                    out m_ChosenNotch);
+                m_NearestEdge = m_DebugSourceCount > 0 ? results[0].EdgeIndex : -1;
+                m_SecondEdge = m_DebugSourceCount > 1 ? results[1].EdgeIndex : -1;
             }
 
             ReadOnlySpan<Vector3> outline = m_Area.WorldOutline;
@@ -256,7 +276,8 @@ namespace PolygonAmbience
             {
                 text = $"<b>{name}</b>  ·  {m_ListenerName}\n<color=#ffd24d>OUTSIDE</color>  ·  3D {m_LastQuery.SpatialBlend * 100f:F0}%\n" +
                        $"{m_LastQuery.SignedDistance:F2} m  ·  {m_LastQuery.SourceCount} source(s)" +
-                       (m_SecondaryBlend.Weight > 0f ? $"  ·  2nd {m_SecondaryBlend.Weight * 100f:F0}%" : "");
+                       (m_SecondaryBlend.Weight > 0f ? $"  ·  2nd {m_SecondaryBlend.Weight * 100f:F0}%" : "") +
+                       (m_SecondaryBlend.IsSwitching ? " (switching wall)" : "");
             }
 
             var content = new GUIContent(text);
@@ -269,33 +290,41 @@ namespace PolygonAmbience
 
         void DrawEdgeDebug(float top)
         {
-            ReadOnlySpan<int> chains = m_Area.EdgeChains;
+            ReadOnlySpan<Notch> notches = m_Area.Notches;
             ReadOnlySpan<Vector3> outline = m_Area.WorldOutline;
-            int n = Mathf.Min(m_EdgeDistances.Length, chains.Length);
+            int n = Mathf.Min(m_EdgeDistances.Length, outline.Length);
             if (n < 3 || m_NearestEdge < 0)
                 return;
 
-            // Name the notches A, B, C … (chains that contain more than one edge).
-            const string primary = "#4dff4d", secondary = "#ffd933";
+            const string primary = "#4dff4d", secondary = "#ffd933", dim = "#9a9a9a";
             m_Panel.Clear();
             m_Panel.Append("<b>Edges</b>  (distance from listener)\n");
             for (int i = 0; i < n; i++)
             {
                 string color = i == m_NearestEdge ? primary : i == m_SecondEdge ? secondary : null;
-                string mark = i == m_NearestEdge ? "1st" : i == m_SecondEdge ? "2nd" : "   ";
+                string mark = i == m_NearestEdge ? "src1" : i == m_SecondEdge ? "src2" : "    ";
                 string facing = m_EdgeFacesListener[i] ? "front" : "back ";
-                string line = $"{mark}  E{i}  v{i}→v{(i + 1) % n}   {m_EdgeDistances[i],6:F2} m   {facing}   {NotchName(chains, i)}";
+                string line = $"{mark}  E{i}  v{i}→v{(i + 1) % n}   {m_EdgeDistances[i],6:F2} m   {facing}   {WallOf(notches, i)}";
                 if (m_EdgeClosestVertex[i] >= 0)
                     line += $"   (at v{m_EdgeClosestVertex[i]})";
                 m_Panel.Append(color != null ? $"<color={color}>{line}</color>" : line).Append('\n');
             }
 
-            bool sameNotch = m_SecondEdge >= 0 && chains[m_NearestEdge] == chains[m_SecondEdge] &&
-                             NotchName(chains, m_NearestEdge) != "";
-            m_Panel.Append(m_SecondEdge < 0
-                ? "Nearest: E" + m_NearestEdge
-                : $"Nearest two: E{m_NearestEdge} + E{m_SecondEdge}  →  " +
-                  (sameNotch ? "same notch  ⇒  2 sources" : "not one notch  ⇒  1 source"));
+            m_Panel.Append("\n<b>Notches</b>  (2 sources when in the mouth and both walls visible)\n");
+            for (int k = 0; k < notches.Length && k < m_NotchInMouth.Length; k++)
+            {
+                Notch notch = notches[k];
+                string walls = $"E{notch.FirstWall}+E{notch.LastWall}";
+                string line = $"{(k == m_ChosenNotch ? "► " : "   ")}notch {(char)('A' + k)}  {walls}   mouth {YesNo(m_NotchInMouth[k])}" +
+                              $"   visible E{notch.FirstWall} {YesNo(m_NotchFirstVisible[k])} / E{notch.LastWall} {YesNo(m_NotchLastVisible[k])}" +
+                              $"   Σ {m_NotchScore[k]:F2} m";
+                string color = k == m_ChosenNotch ? secondary : m_NotchInMouth[k] ? null : dim;
+                m_Panel.Append(color != null ? $"<color={color}>{line}</color>" : line).Append('\n');
+            }
+
+            m_Panel.Append(m_ChosenNotch >= 0
+                ? $"⇒ 2 sources on notch {(char)('A' + m_ChosenNotch)}: E{m_NearestEdge} + E{m_SecondEdge}"
+                : $"⇒ 1 source on the nearest edge E{m_NearestEdge}");
 
             var content = new GUIContent(m_Panel.ToString());
             Vector2 size = m_HudStyle.CalcSize(content);
@@ -318,44 +347,23 @@ namespace PolygonAmbience
                 Vector3 sp = cam.WorldToScreenPoint(mid);
                 if (sp.z <= 0f)
                     continue;
-                string color = i == m_NearestEdge ? primary : i == m_SecondEdge ? secondary : "#ffffff";
+                string labelColor = i == m_NearestEdge ? primary : i == m_SecondEdge ? secondary : "#ffffff";
                 GUI.Label(new Rect(sp.x - 30f, Screen.height - sp.y - 12f, 60f, 24f),
-                    $"<color={color}>E{i}</color>", m_EdgeLabelStyle);
+                    $"<color={labelColor}>E{i}</color>", m_EdgeLabelStyle);
             }
         }
 
-        /// <summary>"notch A" … for edges that belong to a multi-edge chain, otherwise empty.</summary>
-        static string NotchName(ReadOnlySpan<int> chains, int edge)
-        {
-            int id = chains[edge];
-            int members = 0;
-            for (int i = 0; i < chains.Length; i++)
-                if (chains[i] == id)
-                    members++;
-            if (members < 2)
-                return "";
+        static string YesNo(bool value) => value ? "yes" : "no ";
 
-            // Letter = rank of this chain among multi-edge chains, in edge order.
-            int rank = 0;
-            int lastCounted = int.MinValue;
-            for (int i = 0; i < chains.Length; i++)
+        /// <summary>"notch A wall" when the edge is a side wall of a notch, otherwise empty.</summary>
+        static string WallOf(ReadOnlySpan<Notch> notches, int edge)
+        {
+            for (int k = 0; k < notches.Length; k++)
             {
-                int c = chains[i];
-                if (c == id)
-                    break;
-                if (c == lastCounted)
-                    continue;
-                int m = 0;
-                for (int j = 0; j < chains.Length; j++)
-                    if (chains[j] == c)
-                        m++;
-                if (m >= 2)
-                {
-                    rank++;
-                    lastCounted = c;
-                }
+                if (notches[k].FirstWall == edge || notches[k].LastWall == edge)
+                    return $"notch {(char)('A' + k)} wall";
             }
-            return "notch " + (char)('A' + rank);
+            return "";
         }
     }
 }

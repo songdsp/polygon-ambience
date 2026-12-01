@@ -21,9 +21,19 @@ namespace PolygonAmbience
         bool m_HasSecondary;
         bool m_HasPrimary;
         bool m_Initialized;
+        bool m_Switching;
+
+        /// <summary>
+        /// A second-source move larger than this in one frame is treated as a switch to another wall: the old
+        /// position fades out before the new one fades in.
+        /// </summary>
+        public const float JumpDistance = 1f;
 
         /// <summary>0 = one source, 1 = second source fully in place.</summary>
         public float Weight => m_Weight;
+
+        /// <summary>True while the second source fades out to move to another wall.</summary>
+        public bool IsSwitching => m_Switching;
 
         public void Reset()
         {
@@ -31,6 +41,7 @@ namespace PolygonAmbience
             m_HasSecondary = false;
             m_HasPrimary = false;
             m_Initialized = false;
+            m_Switching = false;
         }
 
         /// <summary>
@@ -59,8 +70,25 @@ namespace PolygonAmbience
                 {
                     (sources[0], sources[1]) = (sources[1], sources[0]);
                 }
-                m_LastSecondary = sources[1];
-                m_HasSecondary = true;
+
+                // The second source moved to a different wall (e.g. the listener now looks into another notch): do not
+                // jump. Fade out at the old place first, then fade in at the new one.
+                if (m_HasSecondary && m_Weight > 0f && m_Initialized && transitionTime > 0f &&
+                    (sources[1] - m_LastSecondary).sqrMagnitude > JumpDistance * JumpDistance)
+                {
+                    present = false;
+                    m_Switching = true;
+                }
+                else
+                {
+                    m_LastSecondary = sources[1];
+                    m_HasSecondary = true;
+                    m_Switching = false;
+                }
+            }
+            else
+            {
+                m_Switching = false;
             }
             m_LastPrimary = sources[0];
             m_HasPrimary = true;
@@ -71,6 +99,13 @@ namespace PolygonAmbience
             else
                 m_Weight = Mathf.MoveTowards(m_Weight, target, deltaTime / transitionTime);
             m_Initialized = true;
+
+            // Faded out completely while switching walls: adopt the new position and fade in from there next frame.
+            if (m_Switching && m_Weight <= 0f)
+            {
+                m_LastSecondary = sources[1];
+                m_Switching = false;
+            }
 
             if (m_Weight <= 0f || !m_HasSecondary || sources.Length < 2)
                 return 1;
