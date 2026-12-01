@@ -1,0 +1,11 @@
+# Normalize text files to LF in the repository regardless of each user's core.autocrlf.
+* text=auto eol=lf
+
+# Binary Unity / media assets
+*.png   binary
+*.jpg   binary
+*.psd   binary
+*.wav   binary
+*.ogg   binary
+*.fbx   binary
+*.asset binary

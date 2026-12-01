@@ -1,0 +1,19 @@
+{
+  "name": "com.songyuan.polygon-ambience",
+  "version": "0.1.0",
+  "displayName": "Polygon Ambience",
+  "description": "Polygon-shaped ambience zones. Inside the polygon the ambience plays 2D; outside it becomes 3D, emitted from the nearest point(s) on the boundary — in concave regions from the nearest point on each of the two nearest edges. Audio backend: Wwise (2024.1+), enabled automatically when the Wwise Unity Integration is installed.",
+  "unity": "6000.0",
+  "keywords": [
+    "audio",
+    "ambience",
+    "ambient",
+    "wwise",
+    "polygon",
+    "spatial"
+  ],
+  "author": {
+    "name": "Songyuan"
+  },
+  "license": "MIT"
+}
