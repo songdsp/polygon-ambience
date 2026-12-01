@@ -26,6 +26,7 @@ namespace PolygonAmbience
     public static class PolygonMath
     {
         const float k_DegenerateEdgeSqr = 1e-12f;
+        const float k_VertexParamEpsilon = 1e-5f;
 
         /// <summary>
         /// Even-odd point-in-polygon test. Points exactly on the boundary may return either value; use
@@ -204,9 +205,10 @@ namespace PolygonAmbience
         /// <summary>
         /// Finds emitter positions on the boundary for query point p.
         /// <para>
-        /// The two edges nearest to p are found. If they form a notch (same id in <paramref name="edgeChain"/>,
-        /// see <see cref="BuildNotchChains"/>), both yield a source: the nearest point on each edge.
-        /// Otherwise there is a single source, the nearest point on the nearest edge.
+        /// The nearest edge gives the primary source. The second-nearest edge is searched only among edges whose
+        /// outer side faces p (back-facing edges are hidden by the shape). If the two form a notch (same id in
+        /// <paramref name="edgeChain"/>, see <see cref="BuildNotchChains"/>), both yield a source: the nearest point
+        /// on each edge. Otherwise there is a single source, the nearest point on the nearest edge.
         /// </para>
         /// </summary>
         /// <param name="poly">Polygon vertices.</param>
@@ -216,17 +218,29 @@ namespace PolygonAmbience
         /// <param name="mergeDistance">Two sources closer than this (e.g. both at the notch vertex) count as one.</param>
         /// <returns>Number of sources written (0, 1 or 2).</returns>
         public static int FindSources(ReadOnlySpan<Vector2> poly, ReadOnlySpan<int> edgeChain, Vector2 p,
-            Span<SourceCandidate> results, float mergeDistance = 0.05f)
+            Span<SourceCandidate> results, float mergeDistance = 0.05f) =>
+            FindSources(poly, edgeChain, p, results, out _, out _, mergeDistance);
+
+        /// <summary>
+        /// <see cref="FindSources(ReadOnlySpan{Vector2}, ReadOnlySpan{int}, Vector2, Span{SourceCandidate}, float)"/>
+        /// that also reports the decision, for debug display.
+        /// </summary>
+        /// <param name="secondEdge">The second-nearest front-facing edge that was considered, or -1.</param>
+        /// <param name="primaryPartnerEdge">When the nearest point is a vertex, the other edge meeting there, or -1.</param>
+        public static int FindSources(ReadOnlySpan<Vector2> poly, ReadOnlySpan<int> edgeChain, Vector2 p,
+            Span<SourceCandidate> results, out int secondEdge, out int primaryPartnerEdge, float mergeDistance = 0.05f)
         {
+            secondEdge = -1;
+            primaryPartnerEdge = -1;
             int n = poly.Length;
             if (n < 3 || results.Length == 0)
                 return 0;
             if (edgeChain.Length < n)
                 throw new ArgumentException($"edgeChain must hold at least {n} entries", nameof(edgeChain));
 
-            // Two nearest non-degenerate edges.
+            // Nearest non-degenerate edge: the primary source.
             var best = new SourceCandidate { EdgeIndex = -1, Distance = float.PositiveInfinity };
-            var second = best;
+            float bestT = 0.5f;
             for (int i = 0; i < n; i++)
             {
                 Vector2 a = poly[i];
@@ -234,26 +248,58 @@ namespace PolygonAmbience
                 if ((b - a).sqrMagnitude < k_DegenerateEdgeSqr)
                     continue;
 
-                ClosestPointOnSegment(a, b, p, out Vector2 q);
-                var c = new SourceCandidate { Point = q, Distance = (q - p).magnitude, EdgeIndex = i };
-                if (c.Distance < best.Distance)
+                float t = ClosestPointOnSegment(a, b, p, out Vector2 q);
+                float d = (q - p).magnitude;
+                if (d < best.Distance)
                 {
-                    second = best;
-                    best = c;
-                }
-                else if (c.Distance < second.Distance)
-                {
-                    second = c;
+                    best = new SourceCandidate { Point = q, Distance = d, EdgeIndex = i };
+                    bestT = t;
                 }
             }
 
             if (best.EdgeIndex < 0)
                 return 0;
             results[0] = best;
-            if (results.Length < 2 || second.EdgeIndex < 0)
+            if (results.Length < 2)
                 return 1;
 
-            if (edgeChain[best.EdgeIndex] != edgeChain[second.EdgeIndex])
+            // When the nearest point is a vertex (e.g. a tip seen from the front), both edges meeting there are
+            // equally near; which one the loop kept depends on vertex order. Treat the other one as primary too.
+            int partner = -1;
+            if (bestT <= k_VertexParamEpsilon)
+                partner = PreviousNonDegenerateEdge(poly, best.EdgeIndex);
+            else if (bestT >= 1f - k_VertexParamEpsilon)
+                partner = NextNonDegenerateEdge(poly, best.EdgeIndex);
+
+            // Second-nearest edge among those whose outer side faces p and whose nearest point p can see. A hidden
+            // edge (e.g. the far side of a thin star tip next to the listener) must not hide the other notch wall.
+            float orientation = Mathf.Sign(SignedArea(poly));
+            var second = new SourceCandidate { EdgeIndex = -1, Distance = float.PositiveInfinity };
+            for (int i = 0; i < n; i++)
+            {
+                if (i == best.EdgeIndex || i == partner)
+                    continue;
+                Vector2 a = poly[i];
+                Vector2 b = poly[(i + 1) % n];
+                if ((b - a).sqrMagnitude < k_DegenerateEdgeSqr || !FacesPoint(a, b, p, orientation))
+                    continue;
+
+                ClosestPointOnSegment(a, b, p, out Vector2 q);
+                float d = (q - p).magnitude;
+                // Facing is not enough: the point may still be hidden behind another part of the shape
+                // (e.g. a notch wall seen from beyond the tip in front of it).
+                if (d < second.Distance && IsVisible(poly, p, q, i))
+                    second = new SourceCandidate { Point = q, Distance = d, EdgeIndex = i };
+            }
+
+            primaryPartnerEdge = partner;
+            secondEdge = second.EdgeIndex;
+            if (second.EdgeIndex < 0)
+                return 1;
+
+            bool notch = edgeChain[best.EdgeIndex] == edgeChain[second.EdgeIndex] ||
+                         (partner >= 0 && edgeChain[partner] == edgeChain[second.EdgeIndex]);
+            if (!notch)
                 return 1;
             if ((second.Point - best.Point).sqrMagnitude <= mergeDistance * mergeDistance)
                 return 1;
@@ -262,7 +308,69 @@ namespace PolygonAmbience
             return 2;
         }
 
+        /// <summary>
+        /// True if the segment from p to point q on edge <paramref name="edge"/> does not cross any other edge of
+        /// the polygon (touching at q itself is allowed).
+        /// </summary>
+        public static bool IsVisible(ReadOnlySpan<Vector2> poly, Vector2 p, Vector2 q, int edge)
+        {
+            int n = poly.Length;
+            Vector2 r = q - p;
+            float len = r.magnitude;
+            if (len < 1e-6f)
+                return true;
+            // Stop just short of q so the edges meeting at q's end vertex do not count as blockers.
+            float stop = 1f - Mathf.Min(1e-3f, 1e-3f / len);
+            for (int i = 0; i < n; i++)
+            {
+                if (i == edge)
+                    continue;
+                Vector2 a = poly[i], b = poly[(i + 1) % n];
+                Vector2 d = b - a;
+                float denom = Cross(r, d);
+                if (Mathf.Abs(denom) < 1e-12f)
+                    continue; // parallel: no proper crossing
+                Vector2 w = a - p;
+                float sAlong = Cross(w, d) / denom; // along p→q
+                float u = Cross(w, r) / denom;      // along a→b
+                if (sAlong >= 0f && sAlong < stop && u >= 0f && u <= 1f)
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// True if p lies strictly on the outer side of edge a→b of a polygon with the given winding
+        /// (<paramref name="orientation"/> = sign of <see cref="SignedArea"/>: +1 counter-clockwise).
+        /// </summary>
+        public static bool FacesPoint(Vector2 a, Vector2 b, Vector2 p, float orientation) =>
+            Cross(b - a, p - a) * orientation < 0f;
+
         static float Cross(Vector2 a, Vector2 b) => a.x * b.y - a.y * b.x;
+
+        static int NextNonDegenerateEdge(ReadOnlySpan<Vector2> poly, int edge)
+        {
+            int n = poly.Length;
+            for (int step = 1; step < n; step++)
+            {
+                int e = (edge + step) % n;
+                if ((poly[(e + 1) % n] - poly[e]).sqrMagnitude >= k_DegenerateEdgeSqr)
+                    return e;
+            }
+            return (edge + 1) % n;
+        }
+
+        static int PreviousNonDegenerateEdge(ReadOnlySpan<Vector2> poly, int edge)
+        {
+            int n = poly.Length;
+            for (int step = 1; step < n; step++)
+            {
+                int e = (edge - step + n) % n;
+                if ((poly[(e + 1) % n] - poly[e]).sqrMagnitude >= k_DegenerateEdgeSqr)
+                    return e;
+            }
+            return (edge - 1 + n) % n;
+        }
 
         static int PreviousDistinctVertex(ReadOnlySpan<Vector2> poly, int i)
         {

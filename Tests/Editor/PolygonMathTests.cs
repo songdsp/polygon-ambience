@@ -178,16 +178,73 @@ namespace PolygonAmbience.Tests
         }
 
         [Test]
-        public void NearestTwoEdgesNotANotch_OneSourceEvenIfNotchIsClose()
+        public void BeyondTip_SeesIntoSideNotch_TipPlusVisibleWall()
         {
-            // Beyond the lower-left tip: nearest edges are the tip's (convex) edges.
+            // Beyond the lower-left tip the nearest point is the tip vertex (E4/E5 tie). The nearest other
+            // front-facing, visible edge is E3, the far wall of the side notch v4 that E4 belongs to: two sources.
             var shape = DefaultShape();
             Vector2 tip = shape[5];
 
             var sources = Find(shape, tip + tip.normalized * 2f);
 
-            Assert.AreEqual(1, sources.Length);
-            AssertClose(tip, sources[0].Point);
+            Assert.AreEqual(2, sources.Length);
+            AssertClose(tip, sources[0].Point, "primary at the tip");
+            Assert.AreEqual(3, sources[1].EdgeIndex, "secondary on the side notch wall E3");
+        }
+
+        [Test]
+        public void NotchWallHiddenBehindTip_NotUsed()
+        {
+            // Right of the lower-right tip v7, low: E6 (wall of the middle notch) faces this point but the tip hides
+            // it; the only other visible notch wall is E8. The hidden wall must never be chosen.
+            var shape = DefaultShape();
+            Vector2 p = shape[7] + new Vector2(3f, -0.5f);
+
+            var sources = Find(shape, p);
+
+            AssertClose(shape[7], sources[0].Point, "primary at the tip (E6/E7 tie)");
+            if (sources.Length == 2)
+                Assert.AreNotEqual(6, sources[1].EdgeIndex, "the secondary is never the hidden E6");
+            Assert.IsFalse(PolygonMath.IsVisible(shape, p, (shape[6] + shape[7]) * 0.5f, 6), "E6 midpoint hidden");
+        }
+
+        [TestCase(-1.5f, -6f, TestName = "OffAxisInNotch_BackOfTipIgnored_TwoSources(-1.5,-6)")]
+        [TestCase(-2.5f, -8f, TestName = "OffAxisInNotch_BackOfTipIgnored_TwoSources(-2.5,-8)")]
+        [TestCase(1.5f, -6f, TestName = "OffAxisInNotch_BackOfTipIgnored_TwoSources(1.5,-6)")]
+        public void OffAxisInNotch_BackOfTipIgnored_TwoSources(float x, float y)
+        {
+            // Between the two lower tips but nearer one of them: the far side of that thin tip (E4 / E7) is closer
+            // than the opposite notch wall, but it faces away from the listener, so the notch wall wins.
+            var shape = DefaultShape();
+
+            var sources = Find(shape, new Vector2(x, y));
+
+            Assert.AreEqual(2, sources.Length);
+            CollectionAssert.AreEquivalent(new[] { 5, 6 }, new[] { sources[0].EdgeIndex, sources[1].EdgeIndex },
+                "both walls of the notch between the tips (E5, E6)");
+        }
+
+        [Test]
+        public void DefaultShape_MirroredListener_SameSourceCount()
+        {
+            // The shape is symmetric about x = 0; the decision must not depend on vertex order (vertex ties).
+            var shape = DefaultShape();
+            for (float x = 0.25f; x <= 12f; x += 0.5f)
+            for (float y = -12f; y <= 10f; y += 0.5f)
+            {
+                var right = new Vector2(x, y);
+                var left = new Vector2(-x, y);
+                Assert.AreEqual(Find(shape, right).Length, Find(shape, left).Length, $"at {right} vs {left}");
+            }
+        }
+
+        [Test]
+        public void FacesPoint_OuterSideOnly()
+        {
+            // CCW square: bottom edge (-1,-1)→(1,-1) faces -Y.
+            Assert.IsTrue(PolygonMath.FacesPoint(new Vector2(-1, -1), new Vector2(1, -1), new Vector2(0, -3), 1f));
+            Assert.IsFalse(PolygonMath.FacesPoint(new Vector2(-1, -1), new Vector2(1, -1), new Vector2(0, 0), 1f));
+            Assert.IsTrue(PolygonMath.FacesPoint(new Vector2(-1, -1), new Vector2(1, -1), new Vector2(0, 0), -1f), "clockwise flips");
         }
 
         [Test]
