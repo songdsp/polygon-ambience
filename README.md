@@ -4,7 +4,7 @@ Polygon-shaped ambience zones for Unity.
 
 - **Inside** the polygon the ambience plays **2D** (speaker panning, no direction).
 - **Outside** it becomes **3D**, emitted from the **nearest point on the boundary**.
-- When the **two nearest edges form a notch** (e.g. standing between two arms of the built-in half star) it is
+- When the **two nearest edges form a notch** (e.g. standing between the two tips of the built-in shape) it is
   emitted from the nearest point on **both edges** at once, with a smooth fade in / out of the second direction.
   Notches are known in advance from the shape; next to a convex part there is always a single source.
 - The 2D ↔ 3D transition is a continuous crossfade over a configurable band outside the boundary.

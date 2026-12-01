@@ -85,7 +85,7 @@ namespace PolygonAmbience.Tests
         [Test]
         public void Query_InStarNotch_TwoSources_AtListenerHeight()
         {
-            Vector2 notch = DefaultShapeGenerator.Generate(DefaultShapeGenerator.RegularPentagramInnerRatio)[1] * 8f * 1.6f;
+            Vector2 notch = DefaultShapeGenerator.Generate(DefaultShapeGenerator.RegularPentagramInnerRatio)[6] * 8f * 1.6f;
             var listener = new Vector3(notch.x, 1.7f, notch.y);
 
             PolygonAmbienceQuery q = m_Area.Query(listener, m_Sources);
@@ -97,21 +97,21 @@ namespace PolygonAmbience.Tests
         }
 
         [Test]
-        public void Query_BesideHexagonHalf_OneSource()
+        public void Query_AboveHexagonHalf_OneSource()
         {
-            PolygonAmbienceQuery q = m_Area.Query(new Vector3(12f, 0f, 0f), m_Sources);
+            PolygonAmbienceQuery q = m_Area.Query(new Vector3(0f, 0f, 12f), m_Sources);
 
             Assert.IsFalse(q.IsInside);
             Assert.AreEqual(1, q.SourceCount);
         }
 
         [Test]
-        public void DefaultShape_HasTwoNotches()
+        public void DefaultShape_HasThreeNotches()
         {
-            Assert.AreEqual(2, m_Area.NotchCount);
+            Assert.AreEqual(3, m_Area.NotchCount);
 
-            m_Area.StarInnerRatio = 0.9f;
-            Assert.AreEqual(0, m_Area.NotchCount, "shallow star: convex, no notches");
+            m_Area.StarInnerRatio = 1f;
+            Assert.AreEqual(0, m_Area.NotchCount, "inner ratio 1: convex, no notches");
         }
 
         [Test]

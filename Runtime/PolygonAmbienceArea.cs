@@ -31,7 +31,7 @@ namespace PolygonAmbience
     {
         public enum ShapeSource
         {
-            /// <summary>Half star + half hexagon, see <see cref="DefaultShapeGenerator"/>.</summary>
+            /// <summary>Upper half hexagon + lower half star, see <see cref="DefaultShapeGenerator"/>.</summary>
             BuiltIn,
             Asset,
         }
@@ -43,7 +43,7 @@ namespace PolygonAmbience
         [Header("Shape")]
         [SerializeField] ShapeSource m_ShapeSource = ShapeSource.BuiltIn;
 
-        [Tooltip("Star half: inner / outer radius. 0.382 is a regular pentagram; smaller = deeper notches, above 0.809 there are no notches.")]
+        [Tooltip("Star half: inner / outer radius. 0.382 is a regular pentagram; smaller = deeper notches, 1 = no notches.")]
         [SerializeField, Range(0.05f, 1f)]
         float m_StarInnerRatio = 0.382f;
 
@@ -121,6 +121,19 @@ namespace PolygonAmbience
             {
                 EnsureCache();
                 return m_IsNotch;
+            }
+        }
+
+        /// <summary>
+        /// Per-edge notch ids of <see cref="WorldPolygonXZ"/> (edge i = vertex i → i+1). Two edges with the same id
+        /// belong to the same notch.
+        /// </summary>
+        public ReadOnlySpan<int> EdgeChains
+        {
+            get
+            {
+                EnsureCache();
+                return m_EdgeChain;
             }
         }
 

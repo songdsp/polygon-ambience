@@ -9,7 +9,7 @@ namespace PolygonAmbience.Tests
         const float k_Tol = 1e-4f;
         const float k_Radius = 8f;
 
-        /// <summary>Default shape scaled to 8 m: left half star (notch vertices 1 and 3), right half hexagon.</summary>
+        /// <summary>Default shape scaled to 8 m: upper half hexagon (v0–v3), lower half star (notch vertices 4, 6, 8; tips 5, 7).</summary>
         static Vector2[] DefaultShape(float radius = k_Radius, float innerRatio = -1f)
         {
             if (innerRatio < 0f)
@@ -58,30 +58,31 @@ namespace PolygonAmbience.Tests
         // ---------- Default shape ----------
 
         [Test]
-        public void DefaultShape_EightVertices_Ccw_TopTipOnPlusY()
+        public void DefaultShape_NineVertices_Ccw_HexagonTopStarBottom()
         {
             var shape = DefaultShapeGenerator.Generate(DefaultShapeGenerator.RegularPentagramInnerRatio);
 
-            Assert.AreEqual(8, shape.Length);
+            Assert.AreEqual(9, shape.Length);
             Assert.Greater(PolygonMath.SignedArea(shape), 0f, "counter-clockwise");
-            AssertClose(new Vector2(0f, 1f), shape[0], "top tip");
-            AssertClose(new Vector2(0f, -1f), shape[5], "hexagon bottom vertex");
-            Assert.AreEqual(1f, shape[6].magnitude, 1e-5f, "hexagon radius");
-            Assert.AreEqual(0.382f, shape[1].magnitude, 1e-3f, "star inner radius");
+            AssertClose(new Vector2(1f, 0f), shape[0], "hexagon right vertex");
+            AssertClose(new Vector2(-1f, 0f), shape[3], "hexagon left vertex");
+            Assert.AreEqual(Mathf.Sqrt(3f) * 0.5f, shape[1].y, 1e-5f, "hexagon top edge height");
+            Assert.AreEqual(1f, shape[5].magnitude, 1e-5f, "star tip radius");
+            AssertClose(new Vector2(0f, -0.382f), shape[6], "notch between the two tips");
         }
 
         [Test]
-        public void DefaultShape_NotchesOnlyBetweenStarTips()
+        public void DefaultShape_NotchesBetweenTipsAndBesideTips()
         {
             bool[] notch = Notches(DefaultShape());
 
-            CollectionAssert.AreEqual(new[] { false, true, false, true, false, false, false, false }, notch);
+            CollectionAssert.AreEqual(new[] { false, false, false, false, true, false, true, false, true }, notch);
         }
 
         [Test]
-        public void DefaultShape_ShallowStar_HasNoNotches()
+        public void DefaultShape_FullInnerRatio_HasNoNotches()
         {
-            bool[] notch = Notches(DefaultShape(innerRatio: 0.9f));
+            bool[] notch = Notches(DefaultShape(innerRatio: 1f));
 
             CollectionAssert.DoesNotContain(notch, true);
         }
@@ -89,13 +90,14 @@ namespace PolygonAmbience.Tests
         [Test]
         public void NotchChains_StarNotchesAreSeparate_CWallsShareOne()
         {
-            var star = DefaultShape();
-            var starChains = new int[star.Length];
-            PolygonMath.BuildNotchChains(star, Notches(star), starChains);
-            Assert.AreEqual(starChains[0], starChains[1], "notch at vertex 1 joins edges 0 and 1");
-            Assert.AreEqual(starChains[2], starChains[3], "notch at vertex 3 joins edges 2 and 3");
-            Assert.AreNotEqual(starChains[1], starChains[2], "tip vertex 2 is convex and separates them");
-            Assert.AreNotEqual(starChains[5], starChains[6], "hexagon edges are separate");
+            var shape = DefaultShape();
+            var chains = new int[shape.Length];
+            PolygonMath.BuildNotchChains(shape, Notches(shape), chains);
+            Assert.AreEqual(chains[3], chains[4], "notch at v4 joins E3 and E4");
+            Assert.AreEqual(chains[5], chains[6], "notch at v6 joins E5 and E6");
+            Assert.AreEqual(chains[7], chains[8], "notch at v8 joins E7 and E8");
+            Assert.AreNotEqual(chains[4], chains[5], "tip v5 is convex and separates them");
+            Assert.AreNotEqual(chains[0], chains[1], "hexagon edges are separate");
 
             var c = CShape();
             var cChains = new int[c.Length];
@@ -115,8 +117,8 @@ namespace PolygonAmbience.Tests
 
             var shape = DefaultShape();
             Assert.IsTrue(PolygonMath.ContainsPoint(shape, Vector2.zero), "center");
-            Assert.IsFalse(PolygonMath.ContainsPoint(shape, shape[1] * 1.6f), "in a notch");
-            Assert.IsFalse(PolygonMath.ContainsPoint(shape, new Vector2(8f, 0f)), "beside the hexagon side");
+            Assert.IsFalse(PolygonMath.ContainsPoint(shape, shape[6] * 1.6f), "in the notch between the tips");
+            Assert.IsFalse(PolygonMath.ContainsPoint(shape, new Vector2(0f, 9f)), "above the hexagon");
         }
 
         [Test]
@@ -135,8 +137,8 @@ namespace PolygonAmbience.Tests
         public void InStarNotch_TwoSymmetricSources()
         {
             var shape = DefaultShape();
-            Vector2 notchVertex = shape[1];
-            Vector2 p = notchVertex * 1.6f; // on the notch bisector
+            Vector2 notchVertex = shape[6];
+            Vector2 p = notchVertex * 1.6f; // between the two tips, on the notch bisector
 
             var sources = Find(shape, p);
 
@@ -151,36 +153,36 @@ namespace PolygonAmbience.Tests
         }
 
         [Test]
-        public void BeyondTopTip_OneSourceAtTip()
+        public void AboveHexagon_OneSource()
         {
             var shape = DefaultShape();
 
-            var sources = Find(shape, new Vector2(0f, 12f));
+            var sources = Find(shape, new Vector2(0f, shape[1].y + 3f));
 
-            Assert.AreEqual(1, sources.Length, "tip edges meet at a convex vertex");
-            AssertClose(shape[0], sources[0].Point);
-            Assert.AreEqual(4f, sources[0].Distance, k_Tol);
+            Assert.AreEqual(1, sources.Length);
+            AssertClose(new Vector2(0f, shape[1].y), sources[0].Point);
+            Assert.AreEqual(3f, sources[0].Distance, k_Tol);
         }
 
         [Test]
-        public void BesideHexagonSide_OneSource()
+        public void BesideHexagonEdge_OneSource()
         {
             var shape = DefaultShape();
-            float side = shape[6].x; // 8 · cos 30°
+            Vector2 mid = (shape[0] + shape[1]) * 0.5f;
+            Vector2 normal = mid.normalized;
 
-            var sources = Find(shape, new Vector2(side + 3f, 0f));
+            var sources = Find(shape, mid + normal * 3f);
 
             Assert.AreEqual(1, sources.Length);
-            AssertClose(new Vector2(side, 0f), sources[0].Point);
-            Assert.AreEqual(3f, sources[0].Distance, k_Tol);
+            AssertClose(mid, sources[0].Point);
         }
 
         [Test]
         public void NearestTwoEdgesNotANotch_OneSourceEvenIfNotchIsClose()
         {
-            // Below the lower-left tip: nearest edges are the tip's (convex) edges, the notch above is farther.
+            // Beyond the lower-left tip: nearest edges are the tip's (convex) edges.
             var shape = DefaultShape();
-            Vector2 tip = shape[4];
+            Vector2 tip = shape[5];
 
             var sources = Find(shape, tip + tip.normalized * 2f);
 
@@ -214,7 +216,7 @@ namespace PolygonAmbience.Tests
         {
             var shape = DefaultShape();
 
-            var sources = Find(shape, shape[1] * 1.6f, maxResults: 1);
+            var sources = Find(shape, shape[6] * 1.6f, maxResults: 1);
 
             Assert.AreEqual(1, sources.Length);
         }
