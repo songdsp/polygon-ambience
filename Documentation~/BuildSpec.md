@@ -163,6 +163,13 @@ https://github.com/<owner>/polygon-ambience.git#v0.1.0
 | `sourceCanvasSize` | `Vector2` | 仅供 Phase 2 编辑器回显 |
 
 **`PolygonAmbienceArea`（核心层）+ `PolygonAmbienceWwiseEmitter`（Wwise 层）**：下表的 Shape / Sources / Debug 字段归 Area，Audio / Listener 字段归 Wwise Emitter。两者都是 `[DisallowMultipleComponent]`；Area 用 `[ExecuteAlways]` 只为绘制 Gizmo。
+
+> 第 2 步实现时的调整（2026-12-01）：`blendDistance` 归 **Area**，Area 直接输出与中间件无关的 `SpatialBlend`（0 = 2D，1 = 3D），各音频后端自己把它映射到 RTPC（Wwise 映射为 0–100）。Area 的对外接口：
+> ```csharp
+> PolygonAmbienceQuery Query(Vector3 listenerWorld, Span<Vector3> worldSources);
+> // → SignedDistance（世界米，内负外正）、SpatialBlend（0..1）、SourceCount、IsInside
+> ```
+> 几何在 **世界 XZ** 上计算（缓存世界顶点，Transform / 形状 / 资源版本变化时重建），所以 Transform 的缩放与旋转都不会影响"米"的含义。内部时只返回 1 个最近边界点，保证跨越边界时位置连续。
 | 分组 | 字段 | 默认值 | 说明 |
 |---|---|---|---|
 | Shape | `shapeSource` | `BuiltInStar` | `BuiltInStar` / `Asset` |
@@ -372,7 +379,7 @@ spatialMixRtpc.SetValue(gameObject, mix)   // 带 rtpcSlewMs 插值
 | 步骤 | 内容 | 验证 |
 |---|---|---|
 | 1 ✅ | Runtime / Tests asmdef + `PolygonMath` + `StarShapeGenerator` + 14 个 EditMode 单测（Editor asmdef 推迟到第 2 步） | 2026-12-01：编译 `completed, failed:false`；`run_tests` 14/14 通过 |
-| 2 | `PolygonShape`、`PolygonAmbienceEmitter`（先只画 Gizmo，不接 Wwise） | Scene 视图可见星形，`size` 可调 |
+| 2 | `PolygonShape`、`PolygonAmbienceArea`（Gizmo、Inspector、X/Z 尺寸手柄、Scene 视图试听点预览）、Editor asmdef、GameObject / Component 菜单，不接 Wwise | Scene 视图可见星形，`size` 可调；新增 EditMode 测试通过 |
 | 3 | Wwise 工程：GP / Sound / Attenuation / Event / Bank（手工或 WAAPI） | 生成 SoundBank |
 | 4 | Emitter 接入 Wwise（注册、多位置、RTPC、生命周期） | §8.2 R1–R8 |
 | 5 | 测试场景 + GameScene 放置 | 实机试听 |
