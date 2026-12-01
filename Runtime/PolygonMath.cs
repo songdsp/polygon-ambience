@@ -4,7 +4,7 @@ using UnityEngine;
 namespace PolygonAmbience
 {
     /// <summary>
-    /// One candidate emitter position on the polygon boundary.
+    /// One emitter position on the polygon boundary.
     /// </summary>
     public struct SourceCandidate
     {
@@ -14,37 +14,8 @@ namespace PolygonAmbience
         /// <summary>Distance from the query point to <see cref="Point"/>.</summary>
         public float Distance;
 
-        /// <summary>Index i of the edge (poly[i] → poly[i+1]) the point lies on. For a vertex candidate, the edge that starts at that vertex.</summary>
+        /// <summary>Index i of the edge (poly[i] → poly[i+1]) the point lies on.</summary>
         public int EdgeIndex;
-
-        /// <summary>True when the point is a polygon vertex (a convex corner seen from the query point).</summary>
-        public bool IsVertex;
-    }
-
-    /// <summary>
-    /// Settings for <see cref="PolygonMath.FindSources"/>.
-    /// </summary>
-    public struct SourceSelectionSettings
-    {
-        /// <summary>Maximum number of sources returned (≥ 1).</summary>
-        public int MaxSources;
-
-        /// <summary>A secondary source is kept only if its distance ≤ nearest distance × this ratio.</summary>
-        public float SecondaryDistanceRatio;
-
-        /// <summary>Drop candidates whose segment from the query point crosses another polygon edge.</summary>
-        public bool RequireLineOfSight;
-
-        /// <summary>Candidates closer than this to an already selected one are merged into it.</summary>
-        public float MergeDistance;
-
-        public static SourceSelectionSettings Default => new SourceSelectionSettings
-        {
-            MaxSources = 2,
-            SecondaryDistanceRatio = 2f,
-            RequireLineOfSight = true,
-            MergeDistance = 0.05f,
-        };
     }
 
     /// <summary>
@@ -54,7 +25,6 @@ namespace PolygonAmbience
     /// </summary>
     public static class PolygonMath
     {
-        const float k_ParamEpsilon = 1e-5f;
         const float k_DegenerateEdgeSqr = 1e-12f;
 
         /// <summary>
@@ -152,32 +122,111 @@ namespace PolygonAmbience
         }
 
         /// <summary>
+        /// Marks the notch vertices: reflex corners where the two adjacent edges form a concave notch.
+        /// <c>isNotch[i]</c> true means edges i−1 and i (the edges ending / starting at vertex i) form a notch.
+        /// Zero-length edges are skipped and collinear vertices are not notches. Any winding is accepted.
+        /// The shape does not change at runtime, so this is computed once per shape / transform change.
+        /// </summary>
+        /// <returns>Number of notch vertices.</returns>
+        public static int FindNotchVertices(ReadOnlySpan<Vector2> poly, Span<bool> isNotch)
+        {
+            int n = poly.Length;
+            if (isNotch.Length < n)
+                throw new ArgumentException($"isNotch must hold at least {n} flags", nameof(isNotch));
+            for (int i = 0; i < n; i++)
+                isNotch[i] = false;
+            if (n < 3)
+                return 0;
+
+            float orientation = Mathf.Sign(SignedArea(poly));
+            if (orientation == 0f)
+                return 0;
+
+            int count = 0;
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 v = poly[i];
+                Vector2 prev = poly[PreviousDistinctVertex(poly, i)];
+                Vector2 next = poly[NextDistinctVertex(poly, i)];
+                float turn = Cross(v - prev, next - v) * orientation;
+                // Relative tolerance so near-collinear vertices are not notches.
+                float scale = (v - prev).magnitude * (next - v).magnitude;
+                if (turn < -1e-4f * scale)
+                {
+                    isNotch[i] = true;
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Groups the edges into notches. The boundary is cut at every convex (non-notch) vertex; the edges of one
+        /// piece are joined only by notch vertices, i.e. they are the walls of the same concave pocket (a star notch,
+        /// or the arms and back wall of a C opening). <c>edgeChain[i]</c> is the piece id of edge i.
+        /// Two different edges with the same id form a notch.
+        /// </summary>
+        public static void BuildNotchChains(ReadOnlySpan<Vector2> poly, ReadOnlySpan<bool> isNotch, Span<int> edgeChain)
+        {
+            int n = poly.Length;
+            if (isNotch.Length < n || edgeChain.Length < n)
+                throw new ArgumentException($"isNotch and edgeChain must hold at least {n} entries");
+            if (n == 0)
+                return;
+
+            // Start right after a convex vertex so no chain wraps around index 0.
+            int start = -1;
+            for (int i = 0; i < n; i++)
+            {
+                if (!isNotch[i])
+                {
+                    start = i;
+                    break;
+                }
+            }
+            if (start < 0)
+            {
+                for (int i = 0; i < n; i++)
+                    edgeChain[i] = 0;
+                return;
+            }
+
+            int chain = -1;
+            for (int k = 0; k < n; k++)
+            {
+                int edge = (start + k) % n; // edge starts at vertex 'edge'
+                if (!isNotch[edge])
+                    chain++;
+                edgeChain[edge] = chain;
+            }
+        }
+
+        /// <summary>
         /// Finds emitter positions on the boundary for query point p.
         /// <para>
-        /// Candidates are the local minima of the distance from p along the perimeter: the foot of the
-        /// perpendicular on an edge interior, or a vertex that is the closest point of both adjacent edges
-        /// (a convex corner seen from p). This is what makes "the nearest point on each of the two nearest
-        /// edges" well defined: outside a star tip both tip edges share the vertex and yield one source,
-        /// while in a notch between two arms each arm yields its own source.
+        /// The two edges nearest to p are found. If they form a notch (same id in <paramref name="edgeChain"/>,
+        /// see <see cref="BuildNotchChains"/>), both yield a source: the nearest point on each edge.
+        /// Otherwise there is a single source, the nearest point on the nearest edge.
         /// </para>
         /// </summary>
         /// <param name="poly">Polygon vertices.</param>
+        /// <param name="edgeChain">Per-edge notch ids from <see cref="BuildNotchChains"/>.</param>
         /// <param name="p">Query point (the listener), in polygon space.</param>
-        /// <param name="settings">Selection rules.</param>
-        /// <param name="scratch">Working buffer, length ≥ poly.Length.</param>
-        /// <param name="results">Output buffer, sorted nearest first.</param>
-        /// <returns>Number of sources written to <paramref name="results"/>.</returns>
-        public static int FindSources(ReadOnlySpan<Vector2> poly, Vector2 p, in SourceSelectionSettings settings,
-            Span<SourceCandidate> scratch, Span<SourceCandidate> results)
+        /// <param name="results">Output buffer, nearest first. Length 1 disables the second source.</param>
+        /// <param name="mergeDistance">Two sources closer than this (e.g. both at the notch vertex) count as one.</param>
+        /// <returns>Number of sources written (0, 1 or 2).</returns>
+        public static int FindSources(ReadOnlySpan<Vector2> poly, ReadOnlySpan<int> edgeChain, Vector2 p,
+            Span<SourceCandidate> results, float mergeDistance = 0.05f)
         {
             int n = poly.Length;
             if (n < 3 || results.Length == 0)
                 return 0;
-            if (scratch.Length < n)
-                throw new ArgumentException($"scratch must hold at least {n} candidates", nameof(scratch));
+            if (edgeChain.Length < n)
+                throw new ArgumentException($"edgeChain must hold at least {n} entries", nameof(edgeChain));
 
-            // 1. Collect local minima of the perimeter distance function.
-            int candidateCount = 0;
+            // Two nearest non-degenerate edges.
+            var best = new SourceCandidate { EdgeIndex = -1, Distance = float.PositiveInfinity };
+            var second = best;
             for (int i = 0; i < n; i++)
             {
                 Vector2 a = poly[i];
@@ -185,141 +234,58 @@ namespace PolygonAmbience
                 if ((b - a).sqrMagnitude < k_DegenerateEdgeSqr)
                     continue;
 
-                float t = ClosestPointOnSegment(a, b, p, out Vector2 q);
-                bool isCandidate;
-                bool isVertex = false;
-                if (t > k_ParamEpsilon && t < 1f - k_ParamEpsilon)
+                ClosestPointOnSegment(a, b, p, out Vector2 q);
+                var c = new SourceCandidate { Point = q, Distance = (q - p).magnitude, EdgeIndex = i };
+                if (c.Distance < best.Distance)
                 {
-                    isCandidate = true;
+                    second = best;
+                    best = c;
                 }
-                else if (t <= k_ParamEpsilon)
+                else if (c.Distance < second.Distance)
                 {
-                    // Vertex a is a local minimum if the previous non-degenerate edge also ends there.
-                    int prev = PreviousNonDegenerateEdge(poly, i);
-                    float prevT = ClosestPointOnSegment(poly[prev], poly[(prev + 1) % n], p, out _);
-                    isCandidate = prevT >= 1f - k_ParamEpsilon;
-                    isVertex = true;
+                    second = c;
                 }
-                else
-                {
-                    isCandidate = false; // t == 1: handled by the next edge's t == 0 case.
-                }
-
-                if (!isCandidate)
-                    continue;
-
-                scratch[candidateCount++] = new SourceCandidate
-                {
-                    Point = q,
-                    Distance = (q - p).magnitude,
-                    EdgeIndex = i,
-                    IsVertex = isVertex,
-                };
             }
 
-            if (candidateCount == 0)
+            if (best.EdgeIndex < 0)
                 return 0;
+            results[0] = best;
+            if (results.Length < 2 || second.EdgeIndex < 0)
+                return 1;
 
-            // 2. Sort nearest first (insertion sort: candidate counts are tiny).
-            for (int i = 1; i < candidateCount; i++)
-            {
-                SourceCandidate key = scratch[i];
-                int j = i - 1;
-                while (j >= 0 && scratch[j].Distance > key.Distance)
-                {
-                    scratch[j + 1] = scratch[j];
-                    j--;
-                }
-                scratch[j + 1] = key;
-            }
+            if (edgeChain[best.EdgeIndex] != edgeChain[second.EdgeIndex])
+                return 1;
+            if ((second.Point - best.Point).sqrMagnitude <= mergeDistance * mergeDistance)
+                return 1;
 
-            // 3. Filter: merge, ratio, line of sight, cap.
-            int maxSources = Mathf.Min(Mathf.Max(1, settings.MaxSources), results.Length);
-            float maxDistance = scratch[0].Distance * Mathf.Max(1f, settings.SecondaryDistanceRatio);
-            float mergeSqr = settings.MergeDistance * settings.MergeDistance;
-            int count = 0;
-
-            for (int i = 0; i < candidateCount && count < maxSources; i++)
-            {
-                SourceCandidate c = scratch[i];
-                if (count > 0 && c.Distance > maxDistance)
-                    break; // sorted: everything after is farther
-
-                bool merged = false;
-                for (int k = 0; k < count; k++)
-                {
-                    if ((results[k].Point - c.Point).sqrMagnitude <= mergeSqr)
-                    {
-                        merged = true;
-                        break;
-                    }
-                }
-                if (merged)
-                    continue;
-
-                if (settings.RequireLineOfSight && !HasLineOfSight(poly, p, c))
-                    continue;
-
-                results[count++] = c;
-            }
-            return count;
-        }
-
-        /// <summary>
-        /// True if the segment from p to the candidate does not cross any polygon edge other than the
-        /// edge(s) the candidate lies on.
-        /// </summary>
-        public static bool HasLineOfSight(ReadOnlySpan<Vector2> poly, Vector2 p, in SourceCandidate candidate)
-        {
-            int n = poly.Length;
-            if (candidate.Distance <= k_ParamEpsilon)
-                return true;
-
-            int ownEdge = candidate.EdgeIndex;
-            int otherOwnEdge = candidate.IsVertex ? PreviousNonDegenerateEdge(poly, ownEdge) : -1;
-
-            for (int i = 0; i < n; i++)
-            {
-                if (i == ownEdge || i == otherOwnEdge)
-                    continue;
-                if (SegmentsIntersect(p, candidate.Point, poly[i], poly[(i + 1) % n], out float s) &&
-                    s < 1f - k_ParamEpsilon)
-                    return false;
-            }
-            return true;
-        }
-
-        /// <summary>
-        /// Segment–segment intersection. s is the parameter along p0→p1 at the intersection.
-        /// Collinear overlaps are reported as non-intersecting.
-        /// </summary>
-        public static bool SegmentsIntersect(Vector2 p0, Vector2 p1, Vector2 q0, Vector2 q1, out float s)
-        {
-            s = 0f;
-            Vector2 r = p1 - p0;
-            Vector2 d = q1 - q0;
-            float denom = Cross(r, d);
-            if (Mathf.Abs(denom) < 1e-12f)
-                return false;
-
-            Vector2 w = q0 - p0;
-            s = Cross(w, d) / denom;
-            float u = Cross(w, r) / denom;
-            return s >= 0f && s <= 1f && u >= 0f && u <= 1f;
+            results[1] = second;
+            return 2;
         }
 
         static float Cross(Vector2 a, Vector2 b) => a.x * b.y - a.y * b.x;
 
-        static int PreviousNonDegenerateEdge(ReadOnlySpan<Vector2> poly, int edge)
+        static int PreviousDistinctVertex(ReadOnlySpan<Vector2> poly, int i)
         {
             int n = poly.Length;
             for (int step = 1; step < n; step++)
             {
-                int prev = (edge - step + n) % n;
-                if ((poly[(prev + 1) % n] - poly[prev]).sqrMagnitude >= k_DegenerateEdgeSqr)
-                    return prev;
+                int j = (i - step + n) % n;
+                if ((poly[j] - poly[i]).sqrMagnitude >= k_DegenerateEdgeSqr)
+                    return j;
             }
-            return (edge - 1 + n) % n;
+            return (i - 1 + n) % n;
+        }
+
+        static int NextDistinctVertex(ReadOnlySpan<Vector2> poly, int i)
+        {
+            int n = poly.Length;
+            for (int step = 1; step < n; step++)
+            {
+                int j = (i + step) % n;
+                if ((poly[j] - poly[i]).sqrMagnitude >= k_DegenerateEdgeSqr)
+                    return j;
+            }
+            return (i + 1) % n;
         }
     }
 }

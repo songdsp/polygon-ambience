@@ -19,14 +19,10 @@ namespace PolygonAmbience.Tests
         {
             m_Go = new GameObject("Area");
             m_Area = m_Go.AddComponent<PolygonAmbienceArea>();
-            m_Area.Source = PolygonAmbienceArea.ShapeSource.BuiltInStar;
-            m_Area.StarPoints = 5;
-            m_Area.StarInnerRatio = StarShapeGenerator.RegularPentagramInnerRatio;
+            m_Area.Source = PolygonAmbienceArea.ShapeSource.BuiltIn;
+            m_Area.StarInnerRatio = DefaultShapeGenerator.RegularPentagramInnerRatio;
             m_Area.Size = new Vector2(8f, 8f);
             m_Area.BlendDistance = 2f;
-            m_Area.MaxSources = 2;
-            m_Area.SecondaryDistanceRatio = 2f;
-            m_Area.RequireLineOfSight = true;
         }
 
         [TearDown]
@@ -89,7 +85,7 @@ namespace PolygonAmbience.Tests
         [Test]
         public void Query_InStarNotch_TwoSources_AtListenerHeight()
         {
-            Vector2 notch = StarShapeGenerator.Generate(5, StarShapeGenerator.RegularPentagramInnerRatio)[1] * 8f * 1.6f;
+            Vector2 notch = DefaultShapeGenerator.Generate(DefaultShapeGenerator.RegularPentagramInnerRatio)[1] * 8f * 1.6f;
             var listener = new Vector3(notch.x, 1.7f, notch.y);
 
             PolygonAmbienceQuery q = m_Area.Query(listener, m_Sources);
@@ -98,6 +94,24 @@ namespace PolygonAmbience.Tests
             Assert.AreEqual(2, q.SourceCount);
             Assert.AreEqual(1.7f, m_Sources[0].y, 1e-5f, "infinite height: source at listener height");
             Assert.AreEqual(1.7f, m_Sources[1].y, 1e-5f);
+        }
+
+        [Test]
+        public void Query_BesideHexagonHalf_OneSource()
+        {
+            PolygonAmbienceQuery q = m_Area.Query(new Vector3(12f, 0f, 0f), m_Sources);
+
+            Assert.IsFalse(q.IsInside);
+            Assert.AreEqual(1, q.SourceCount);
+        }
+
+        [Test]
+        public void DefaultShape_HasTwoNotches()
+        {
+            Assert.AreEqual(2, m_Area.NotchCount);
+
+            m_Area.StarInnerRatio = 0.9f;
+            Assert.AreEqual(0, m_Area.NotchCount, "shallow star: convex, no notches");
         }
 
         [Test]

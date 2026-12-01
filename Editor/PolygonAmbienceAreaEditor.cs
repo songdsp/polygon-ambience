@@ -12,14 +12,11 @@ namespace PolygonAmbience.Editor
         const string k_PreviewPrefKey = "PolygonAmbience.PreviewListener";
 
         SerializedProperty m_ShapeSource;
-        SerializedProperty m_StarPoints;
         SerializedProperty m_StarInnerRatio;
         SerializedProperty m_ShapeAsset;
         SerializedProperty m_Size;
         SerializedProperty m_BlendDistance;
-        SerializedProperty m_MaxSources;
-        SerializedProperty m_SecondaryDistanceRatio;
-        SerializedProperty m_RequireLineOfSight;
+        SerializedProperty m_SecondaryTransitionTime;
         SerializedProperty m_GizmoColor;
         SerializedProperty m_DebugListener;
         readonly Vector3[] m_PreviewSources = new Vector3[PolygonAmbienceArea.MaxSupportedSources];
@@ -33,14 +30,11 @@ namespace PolygonAmbience.Editor
         void OnEnable()
         {
             m_ShapeSource = serializedObject.FindProperty("m_ShapeSource");
-            m_StarPoints = serializedObject.FindProperty("m_StarPoints");
             m_StarInnerRatio = serializedObject.FindProperty("m_StarInnerRatio");
             m_ShapeAsset = serializedObject.FindProperty("m_ShapeAsset");
             m_Size = serializedObject.FindProperty("m_Size");
             m_BlendDistance = serializedObject.FindProperty("m_BlendDistance");
-            m_MaxSources = serializedObject.FindProperty("m_MaxSources");
-            m_SecondaryDistanceRatio = serializedObject.FindProperty("m_SecondaryDistanceRatio");
-            m_RequireLineOfSight = serializedObject.FindProperty("m_RequireLineOfSight");
+            m_SecondaryTransitionTime = serializedObject.FindProperty("m_SecondaryTransitionTime");
             m_GizmoColor = serializedObject.FindProperty("m_GizmoColor");
             m_DebugListener = serializedObject.FindProperty("m_DebugListener");
         }
@@ -52,10 +46,9 @@ namespace PolygonAmbience.Editor
             EditorGUILayout.LabelField("Shape", EditorStyles.boldLabel);
             EditorGUILayout.PropertyField(m_ShapeSource);
             if (m_ShapeSource.hasMultipleDifferentValues ||
-                m_ShapeSource.enumValueIndex == (int)PolygonAmbienceArea.ShapeSource.BuiltInStar)
+                m_ShapeSource.enumValueIndex == (int)PolygonAmbienceArea.ShapeSource.BuiltIn)
             {
-                EditorGUILayout.PropertyField(m_StarPoints);
-                EditorGUILayout.PropertyField(m_StarInnerRatio);
+                EditorGUILayout.PropertyField(m_StarInnerRatio, new GUIContent("Star Inner Ratio", m_StarInnerRatio.tooltip));
             }
             if (m_ShapeSource.hasMultipleDifferentValues ||
                 m_ShapeSource.enumValueIndex == (int)PolygonAmbienceArea.ShapeSource.Asset)
@@ -69,12 +62,8 @@ namespace PolygonAmbience.Editor
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Spatialization", EditorStyles.boldLabel);
             EditorGUILayout.PropertyField(m_BlendDistance);
+            EditorGUILayout.PropertyField(m_SecondaryTransitionTime);
 
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Sources (outside)", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(m_MaxSources);
-            EditorGUILayout.PropertyField(m_SecondaryDistanceRatio);
-            EditorGUILayout.PropertyField(m_RequireLineOfSight);
 
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Debug", EditorStyles.boldLabel);
@@ -101,6 +90,11 @@ namespace PolygonAmbience.Editor
 
             if (targets.Length == 1)
             {
+                int notches = ((PolygonAmbienceArea)target).NotchCount;
+                EditorGUILayout.LabelField("Notches", notches == 0
+                    ? "0 (convex: always one source)"
+                    : $"{notches} (two sources when the nearest two edges are a notch's sides)");
+
                 Transform listener = ((PolygonAmbienceArea)target).ResolveDebugListener();
                 if (listener == null)
                     EditorGUILayout.HelpBox("No listener: tag the player camera MainCamera or assign Debug Listener.", MessageType.Info);
@@ -125,11 +119,12 @@ namespace PolygonAmbience.Editor
             if (shape.Length < PolygonShape.MinVertices)
                 return;
 
-            // Normalized extents along each axis (the star is not symmetric in Y).
-            float maxX = 0f, maxY = 0f, minY = 0f;
+            // Normalized extents along each axis (the built-in shape is not symmetric).
+            float minX = 0f, maxX = 0f, maxY = 0f, minY = 0f;
             foreach (Vector2 p in shape)
             {
-                maxX = Mathf.Max(maxX, Mathf.Abs(p.x));
+                minX = Mathf.Min(minX, p.x);
+                maxX = Mathf.Max(maxX, p.x);
                 maxY = Mathf.Max(maxY, p.y);
                 minY = Mathf.Min(minY, p.y);
             }
@@ -140,7 +135,7 @@ namespace PolygonAmbience.Editor
 
             Vector2 newSize = size;
             newSize.x = AxisHandle(t, Vector3.right, size.x, maxX, newSize.x);
-            newSize.x = AxisHandle(t, Vector3.left, size.x, maxX, newSize.x);
+            newSize.x = AxisHandle(t, Vector3.left, size.x, -minX, newSize.x);
             newSize.y = AxisHandle(t, Vector3.forward, size.y, maxY, newSize.y);
             newSize.y = AxisHandle(t, Vector3.back, size.y, -minY, newSize.y);
 

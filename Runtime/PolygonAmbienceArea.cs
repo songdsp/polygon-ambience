@@ -31,41 +31,33 @@ namespace PolygonAmbience
     {
         public enum ShapeSource
         {
-            BuiltInStar,
+            /// <summary>Half star + half hexagon, see <see cref="DefaultShapeGenerator"/>.</summary>
+            BuiltIn,
             Asset,
         }
 
-        public const int MaxSupportedSources = 4;
+        /// <summary>One source, or two when the listener stands in a notch.</summary>
+        public const int MaxSupportedSources = 2;
         public const float DefaultSize = 8f;
 
         [Header("Shape")]
-        [SerializeField] ShapeSource m_ShapeSource = ShapeSource.BuiltInStar;
+        [SerializeField] ShapeSource m_ShapeSource = ShapeSource.BuiltIn;
 
-        [Tooltip("Number of star tips.")]
-        [SerializeField, Range(StarShapeGenerator.MinPoints, StarShapeGenerator.MaxPoints)]
-        int m_StarPoints = 5;
-
-        [Tooltip("Inner / outer radius. 0.382 is a regular pentagram.")]
+        [Tooltip("Star half: inner / outer radius. 0.382 is a regular pentagram; smaller = deeper notches, above 0.809 there are no notches.")]
         [SerializeField, Range(0.05f, 1f)]
         float m_StarInnerRatio = 0.382f;
 
         [SerializeField] PolygonShape m_ShapeAsset;
 
-        [Tooltip("Meters. Normalized shape X → local X, normalized shape Y → local Z. For the star this is the outer radius per axis.")]
+        [Tooltip("Meters. Normalized shape X → local X, normalized shape Y → local Z. For the built-in shape this is the outer radius per axis.")]
         [SerializeField] Vector2 m_Size = new Vector2(DefaultSize, DefaultSize);
 
         [Header("Spatialization")]
         [Tooltip("Outside the boundary the sound crossfades from 2D to 3D over this distance (meters).")]
         [SerializeField, Min(0f)] float m_BlendDistance = 2f;
 
-        [Header("Sources (outside)")]
-        [SerializeField, Range(1, MaxSupportedSources)] int m_MaxSources = 2;
-
-        [Tooltip("A secondary source is kept only if its distance ≤ nearest distance × this ratio.")]
-        [SerializeField, Min(1f)] float m_SecondaryDistanceRatio = 2f;
-
-        [Tooltip("Drop sources whose line from the listener crosses another edge of the polygon.")]
-        [SerializeField] bool m_RequireLineOfSight = true;
+        [Tooltip("Seconds for the second source to fade in when the listener enters a notch, and out when it leaves. Audio backends also send this blend to the middleware (e.g. a Wwise RTPC).")]
+        [SerializeField, Min(0f)] float m_SecondaryTransitionTime = 0.5f;
 
         [Header("Debug")]
         [SerializeField] Color m_GizmoColor = new Color(0.2f, 0.8f, 1f, 1f);
@@ -79,7 +71,9 @@ namespace PolygonAmbience
         // ---- Cache (world space, rebuilt when shape / size / transform change) ----
         [NonSerialized] Vector2[] m_WorldXZ = Array.Empty<Vector2>();
         [NonSerialized] Vector3[] m_WorldGizmo = Array.Empty<Vector3>();
-        [NonSerialized] SourceCandidate[] m_Scratch = Array.Empty<SourceCandidate>();
+        [NonSerialized] bool[] m_IsNotch = Array.Empty<bool>();
+        [NonSerialized] int[] m_EdgeChain = Array.Empty<int>();
+        [NonSerialized] int m_NotchCount;
         readonly SourceCandidate[] m_Results = new SourceCandidate[MaxSupportedSources];
         readonly Vector3[] m_GizmoSources = new Vector3[MaxSupportedSources];
         [NonSerialized] bool m_Dirty = true;
@@ -89,14 +83,11 @@ namespace PolygonAmbience
 
         // ---- Properties ----
         public ShapeSource Source { get => m_ShapeSource; set { m_ShapeSource = value; m_Dirty = true; } }
-        public int StarPoints { get => m_StarPoints; set { m_StarPoints = Mathf.Clamp(value, StarShapeGenerator.MinPoints, StarShapeGenerator.MaxPoints); m_Dirty = true; } }
         public float StarInnerRatio { get => m_StarInnerRatio; set { m_StarInnerRatio = Mathf.Clamp(value, 0.05f, 1f); m_Dirty = true; } }
         public PolygonShape ShapeAsset { get => m_ShapeAsset; set { m_ShapeAsset = value; m_Dirty = true; } }
         public Vector2 Size { get => m_Size; set { m_Size = ClampSize(value); m_Dirty = true; } }
         public float BlendDistance { get => m_BlendDistance; set => m_BlendDistance = Mathf.Max(0f, value); }
-        public int MaxSources { get => m_MaxSources; set => m_MaxSources = Mathf.Clamp(value, 1, MaxSupportedSources); }
-        public float SecondaryDistanceRatio { get => m_SecondaryDistanceRatio; set => m_SecondaryDistanceRatio = Mathf.Max(1f, value); }
-        public bool RequireLineOfSight { get => m_RequireLineOfSight; set => m_RequireLineOfSight = value; }
+        public float SecondaryTransitionTime { get => m_SecondaryTransitionTime; set => m_SecondaryTransitionTime = Mathf.Max(0f, value); }
         public Color GizmoColor => m_GizmoColor;
         public Transform DebugListener { get => m_DebugListener; set => m_DebugListener = value; }
 
@@ -123,6 +114,26 @@ namespace PolygonAmbience
             }
         }
 
+        /// <summary>Per-vertex notch flags of <see cref="WorldPolygonXZ"/> (precomputed with the shape).</summary>
+        public ReadOnlySpan<bool> NotchVertices
+        {
+            get
+            {
+                EnsureCache();
+                return m_IsNotch;
+            }
+        }
+
+        /// <summary>Number of notches (concave pockets) in the shape.</summary>
+        public int NotchCount
+        {
+            get
+            {
+                EnsureCache();
+                return m_NotchCount;
+            }
+        }
+
         /// <summary>World-space outline at the transform's height, for drawing.</summary>
         public ReadOnlySpan<Vector3> WorldOutline
         {
@@ -135,8 +146,10 @@ namespace PolygonAmbience
 
         /// <summary>
         /// Evaluates the zone for a listener. Writes source positions (world space, at the listener's height, nearest
-        /// first) into <paramref name="worldSources"/>. Inside the polygon exactly one source (the nearest boundary
-        /// point) is returned; it keeps the 3D position continuous when the listener crosses the boundary.
+        /// first) into <paramref name="worldSources"/>.
+        /// Outside: the nearest point on the nearest edge, plus the nearest point on the second-nearest edge when the
+        /// two edges form a notch. Inside: exactly one source (the nearest boundary point), which keeps the 3D
+        /// position continuous when the listener crosses the boundary.
         /// </summary>
         public PolygonAmbienceQuery Query(Vector3 listenerWorld, Span<Vector3> worldSources)
         {
@@ -153,15 +166,8 @@ namespace PolygonAmbience
                 ? (inside ? 0f : 1f)
                 : Mathf.Clamp01(Mathf.Max(query.SignedDistance, 0f) / m_BlendDistance);
 
-            var settings = new SourceSelectionSettings
-            {
-                MaxSources = inside ? 1 : m_MaxSources,
-                SecondaryDistanceRatio = m_SecondaryDistanceRatio,
-                RequireLineOfSight = !inside && m_RequireLineOfSight,
-                MergeDistance = 0.05f,
-            };
-
-            int count = PolygonMath.FindSources(m_WorldXZ, p, settings, m_Scratch, m_Results);
+            Span<SourceCandidate> results = inside ? m_Results.AsSpan(0, 1) : m_Results;
+            int count = PolygonMath.FindSources(m_WorldXZ, m_EdgeChain, p, results);
             count = Mathf.Min(count, worldSources.Length);
             for (int i = 0; i < count; i++)
             {
@@ -177,7 +183,7 @@ namespace PolygonAmbience
         {
             if (m_ShapeSource == ShapeSource.Asset)
                 return m_ShapeAsset != null ? m_ShapeAsset.Points.ToArray() : Array.Empty<Vector2>();
-            return StarShapeGenerator.Generate(m_StarPoints, m_StarInnerRatio);
+            return DefaultShapeGenerator.Generate(m_StarInnerRatio);
         }
 
         /// <summary>Forces the world-space cache to rebuild on next use.</summary>
@@ -199,7 +205,8 @@ namespace PolygonAmbience
             {
                 m_WorldXZ = new Vector2[n];
                 m_WorldGizmo = new Vector3[n];
-                m_Scratch = new SourceCandidate[n];
+                m_IsNotch = new bool[n];
+                m_EdgeChain = new int[n];
             }
 
             for (int i = 0; i < n; i++)
@@ -210,25 +217,45 @@ namespace PolygonAmbience
                 m_WorldXZ[i] = new Vector2(world.x, world.z);
             }
 
+            // The shape is fixed during play, so the notches are found once here, not per query.
+            PolygonMath.FindNotchVertices(m_WorldXZ, m_IsNotch);
+            PolygonMath.BuildNotchChains(m_WorldXZ, m_IsNotch, m_EdgeChain);
+            m_NotchCount = CountNotches(m_IsNotch, m_EdgeChain);
+
             m_CachedMatrix = matrix;
             m_CachedAsset = m_ShapeAsset;
             m_CachedAssetVersion = m_ShapeAsset != null ? m_ShapeAsset.Version : -1;
             m_Dirty = false;
         }
 
+        /// <summary>A notch = a chain of edges joined by notch vertices; count the chains that contain one.</summary>
+        static int CountNotches(bool[] isNotch, int[] edgeChain)
+        {
+            // Vertex i joins edges i-1 and i, which share a chain; count each chain once.
+            var seen = new bool[edgeChain.Length + 1];
+            int count = 0;
+            for (int i = 0; i < isNotch.Length; i++)
+            {
+                int chain = edgeChain[i];
+                if (isNotch[i] && chain >= 0 && chain < seen.Length && !seen[chain])
+                {
+                    seen[chain] = true;
+                    count++;
+                }
+            }
+            return count;
+        }
+
         static Vector2 ClampSize(Vector2 size) => new Vector2(Mathf.Max(0.01f, size.x), Mathf.Max(0.01f, size.y));
 
         void Reset()
         {
-            m_ShapeSource = ShapeSource.BuiltInStar;
-            m_StarPoints = 5;
-            m_StarInnerRatio = StarShapeGenerator.RegularPentagramInnerRatio;
+            m_ShapeSource = ShapeSource.BuiltIn;
+            m_StarInnerRatio = DefaultShapeGenerator.RegularPentagramInnerRatio;
             m_ShapeAsset = null;
             m_Size = new Vector2(DefaultSize, DefaultSize);
             m_BlendDistance = 2f;
-            m_MaxSources = 2;
-            m_SecondaryDistanceRatio = 2f;
-            m_RequireLineOfSight = true;
+            m_SecondaryTransitionTime = 0.5f;
             m_Dirty = true;
         }
 
@@ -244,7 +271,19 @@ namespace PolygonAmbience
             DrawListenerLines();
         }
 
-        void OnDrawGizmosSelected() => DrawOutline(1f);
+        void OnDrawGizmosSelected()
+        {
+            DrawOutline(1f);
+
+            // Notch vertices: where a second source can appear.
+            ReadOnlySpan<Vector3> outline = WorldOutline;
+            Gizmos.color = SecondarySourceColor;
+            for (int i = 0; i < outline.Length && i < m_IsNotch.Length; i++)
+            {
+                if (m_IsNotch[i])
+                    Gizmos.DrawWireCube(outline[i], Vector3.one * 0.3f);
+            }
+        }
 
         void DrawListenerLines()
         {

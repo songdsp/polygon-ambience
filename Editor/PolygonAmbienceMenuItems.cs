@@ -18,7 +18,7 @@ namespace PolygonAmbience.Editor
         }
 
         /// <summary>
-        /// Creates a GameObject with a default <see cref="PolygonAmbienceArea"/> (8 × 8 m pentagram), placed at the
+        /// Creates a GameObject with a default <see cref="PolygonAmbienceArea"/> (8 × 8 m half star + half hexagon), placed at the
         /// Scene view pivot (or under the context object), registered with Undo and selected.
         /// Backend menu items (e.g. Wwise) call this and then add their own component.
         /// </summary>

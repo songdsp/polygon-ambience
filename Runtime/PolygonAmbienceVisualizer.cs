@@ -31,6 +31,8 @@ namespace PolygonAmbience
         readonly Vector3[] m_Sources = new Vector3[PolygonAmbienceArea.MaxSupportedSources];
         Vector3[] m_OutlinePositions = Array.Empty<Vector3>();
         PolygonAmbienceQuery m_LastQuery;
+        int m_VisibleSources;
+        readonly SecondarySourceBlend m_SecondaryBlend = new SecondarySourceBlend();
         bool m_HasListener;
         string m_ListenerName;
         GUIStyle m_HudStyle;
@@ -99,15 +101,19 @@ namespace PolygonAmbience
             Transform listener = m_Area.ResolveDebugListener();
             m_HasListener = listener != null;
             m_LastQuery = default;
+            m_VisibleSources = 0;
             if (m_HasListener)
             {
                 m_ListenerName = listener.name;
                 m_LastQuery = m_Area.Query(listener.position, m_Sources);
+                // Same fade as the audio backends: the second beam glides in / out.
+                m_VisibleSources = m_SecondaryBlend.Apply(listener.position, m_Sources, m_LastQuery.SourceCount,
+                    Time.deltaTime, m_Area.SecondaryTransitionTime);
             }
 
             for (int i = 0; i < m_Beams.Length; i++)
             {
-                bool visible = m_ShowSources && m_HasListener && i < m_LastQuery.SourceCount;
+                bool visible = m_ShowSources && m_HasListener && i < m_VisibleSources;
                 m_Beams[i].enabled = visible;
                 if (!visible)
                     continue;
@@ -163,7 +169,8 @@ namespace PolygonAmbience
             else
             {
                 text = $"<b>{name}</b>  ·  {m_ListenerName}\n<color=#ffd24d>OUTSIDE</color>  ·  3D {m_LastQuery.SpatialBlend * 100f:F0}%\n" +
-                       $"{m_LastQuery.SignedDistance:F2} m  ·  {m_LastQuery.SourceCount} source(s)";
+                       $"{m_LastQuery.SignedDistance:F2} m  ·  {m_LastQuery.SourceCount} source(s)" +
+                       (m_SecondaryBlend.Weight > 0f ? $"  ·  2nd {m_SecondaryBlend.Weight * 100f:F0}%" : "");
             }
 
             var content = new GUIContent(text);

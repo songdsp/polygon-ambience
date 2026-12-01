@@ -6,7 +6,9 @@ namespace PolygonAmbience.Wwise
     /// Plays a Wwise event for a <see cref="PolygonAmbienceArea"/> and drives it every frame:
     /// <list type="bullet">
     /// <item>Emitter positions = the Area's sources (nearest boundary points), sent with
-    /// <c>SetMultiplePositions(MultiDirections)</c>, so a concave notch is heard from both sides.</item>
+    /// <c>SetMultiplePositions(MultiDirections)</c>: one voice, heard from both sides of a notch.</item>
+    /// <item>Secondary RTPC (optional) = the second source's blend, 0 (one source) … 100 (both sides), ramped over
+    /// the Area's Secondary Transition Time while the second position glides into place.</item>
     /// <item>Spatial Mix RTPC = how 3D the sound is: 0 inside the polygon (2D), rising to 100 over the Area's
     /// Blend Distance outside it.</item>
     /// <item>Volume RTPC (optional) = closeness: 100 inside / on the boundary, falling to 0 at
@@ -35,6 +37,9 @@ namespace PolygonAmbience.Wwise
         [Tooltip("Optional. Receives closeness, 100 (inside / on the boundary) … 0 (Volume Falloff Distance outside).")]
         [SerializeField] AK.Wwise.RTPC m_VolumeRtpc = new AK.Wwise.RTPC();
 
+        [Tooltip("Optional. Receives the second source's blend, 0 (one source) … 100 (in a notch, both sides). Ramped over the Area's Secondary Transition Time; map it to Volume to compensate the extra direction.")]
+        [SerializeField] AK.Wwise.RTPC m_SecondaryRtpc = new AK.Wwise.RTPC();
+
         [Tooltip("Meters outside the boundary at which the Volume RTPC reaches 0.")]
         [SerializeField, Min(0.01f)] float m_VolumeFalloffDistance = 40f;
 
@@ -50,7 +55,10 @@ namespace PolygonAmbience.Wwise
         uint m_PlayingId;
         float m_LastSpatialMix = float.NaN;
         float m_LastVolume = float.NaN;
+        float m_LastSecondary = float.NaN;
         PolygonAmbienceQuery m_LastQuery;
+        int m_LastPositionCount;
+        readonly SecondarySourceBlend m_SecondaryBlend = new SecondarySourceBlend();
 
         public AK.Wwise.Event Event => m_Event;
         public float VolumeFalloffDistance { get => m_VolumeFalloffDistance; set => m_VolumeFalloffDistance = Mathf.Max(0.01f, value); }
@@ -62,6 +70,15 @@ namespace PolygonAmbience.Wwise
 
         /// <summary>Last value sent to the Volume RTPC (0–100).</summary>
         public float VolumeValue => m_LastVolume;
+
+        /// <summary>Last value sent to the Secondary RTPC (0–100).</summary>
+        public float SecondaryValue => m_LastSecondary;
+
+        /// <summary>Number of positions sent to Wwise last frame (includes a second source that is fading).</summary>
+        public int PositionCount => m_LastPositionCount;
+
+        /// <summary>Positions sent to Wwise last frame (first <see cref="PositionCount"/> are valid).</summary>
+        public System.ReadOnlySpan<Vector3> Positions => m_Sources;
 
         void Awake()
         {
@@ -174,7 +191,9 @@ namespace PolygonAmbience.Wwise
 
             Vector3 listenerPos = listener.position;
             m_LastQuery = m_Area.Query(listenerPos, m_Sources);
-            int count = m_LastQuery.SourceCount;
+            int count = m_SecondaryBlend.Apply(listenerPos, m_Sources, m_LastQuery.SourceCount, Time.deltaTime,
+                m_Area.SecondaryTransitionTime);
+            m_LastPositionCount = count;
             if (count == 0)
                 return;
 
@@ -194,6 +213,11 @@ namespace PolygonAmbience.Wwise
             if (m_SpatialMixRtpc.IsValid() && (force || !Mathf.Approximately(spatialMix, m_LastSpatialMix)))
                 m_SpatialMixRtpc.SetValue(gameObject, spatialMix);
             m_LastSpatialMix = spatialMix;
+
+            float secondary = m_SecondaryBlend.Weight * 100f;
+            if (m_SecondaryRtpc.IsValid() && (force || !Mathf.Approximately(secondary, m_LastSecondary)))
+                m_SecondaryRtpc.SetValue(gameObject, secondary);
+            m_LastSecondary = secondary;
 
             float outside = Mathf.Max(0f, m_LastQuery.SignedDistance);
             float volume = (1f - Mathf.Clamp01(outside / m_VolumeFalloffDistance)) * 100f;
