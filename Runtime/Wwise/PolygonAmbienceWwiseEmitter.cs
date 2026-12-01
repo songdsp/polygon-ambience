@@ -8,7 +8,7 @@ namespace PolygonAmbience.Wwise
     /// <item>Emitter positions = the Area's sources (nearest boundary points), sent with
     /// <c>SetMultiplePositions(MultiDirections)</c>: one voice, heard from both sides of a notch.</item>
     /// <item>Secondary RTPC (optional) = the second source's blend, 0 (one source) … 100 (both sides), ramped over
-    /// the Area's Secondary Transition Time while the second position glides into place.</item>
+    /// the Area's Transition Time while the second position glides into place.</item>
     /// <item>Spatial Mix RTPC = how 3D the sound is: 0 inside the polygon (2D), rising to 100 over the Area's
     /// Blend Distance outside it.</item>
     /// <item>Volume RTPC (optional) = closeness: 100 inside / on the boundary, falling to 0 at
@@ -37,7 +37,7 @@ namespace PolygonAmbience.Wwise
         [Tooltip("Optional. Receives closeness, 100 (inside / on the boundary) … 0 (Volume Falloff Distance outside).")]
         [SerializeField] AK.Wwise.RTPC m_VolumeRtpc = new AK.Wwise.RTPC();
 
-        [Tooltip("Optional. Receives the second source's blend, 0 (one source) … 100 (in a notch, both sides). Ramped over the Area's Secondary Transition Time; map it to Volume to compensate the extra direction.")]
+        [Tooltip("Optional. Receives the second source's blend, 0 (one source) … 100 (in a notch, both sides). Ramped over the Area's Transition Time; map it to Volume to compensate the extra direction.")]
         [SerializeField] AK.Wwise.RTPC m_SecondaryRtpc = new AK.Wwise.RTPC();
 
         [Tooltip("Meters outside the boundary at which the Volume RTPC reaches 0.")]
@@ -58,11 +58,14 @@ namespace PolygonAmbience.Wwise
         float m_LastSecondary = float.NaN;
         PolygonAmbienceQuery m_LastQuery;
         int m_LastPositionCount;
-        readonly SecondarySourceBlend m_SecondaryBlend = new SecondarySourceBlend();
+        readonly SourceTransition m_Transition = new SourceTransition();
 
         public AK.Wwise.Event Event => m_Event;
         public float VolumeFalloffDistance { get => m_VolumeFalloffDistance; set => m_VolumeFalloffDistance = Mathf.Max(0.01f, value); }
         public bool IsPlaying => m_PlayingId != 0;
+
+        /// <summary>Transition state of the positions sent to Wwise (second-source weight, gliding).</summary>
+        public SourceTransition Transition => m_Transition;
         public PolygonAmbienceQuery LastQuery => m_LastQuery;
 
         /// <summary>Last value sent to the Spatial Mix RTPC (0–100).</summary>
@@ -191,8 +194,8 @@ namespace PolygonAmbience.Wwise
 
             Vector3 listenerPos = listener.position;
             m_LastQuery = m_Area.Query(listenerPos, m_Sources);
-            int count = m_SecondaryBlend.Apply(listenerPos, m_Sources, m_LastQuery.SourceCount, Time.deltaTime,
-                m_Area.SecondaryTransitionTime);
+            int count = m_Transition.Apply(listenerPos, m_Sources, m_LastQuery.SourceCount, Time.deltaTime,
+                m_Area.TransitionTime);
             m_LastPositionCount = count;
             if (count == 0)
                 return;
@@ -214,7 +217,7 @@ namespace PolygonAmbience.Wwise
                 m_SpatialMixRtpc.SetValue(gameObject, spatialMix);
             m_LastSpatialMix = spatialMix;
 
-            float secondary = m_SecondaryBlend.Weight * 100f;
+            float secondary = m_Transition.SecondaryWeight * 100f;
             if (m_SecondaryRtpc.IsValid() && (force || !Mathf.Approximately(secondary, m_LastSecondary)))
                 m_SecondaryRtpc.SetValue(gameObject, secondary);
             m_LastSecondary = secondary;

@@ -35,7 +35,7 @@ namespace PolygonAmbience
         Vector3[] m_OutlinePositions = Array.Empty<Vector3>();
         PolygonAmbienceQuery m_LastQuery;
         int m_VisibleSources;
-        readonly SecondarySourceBlend m_SecondaryBlend = new SecondarySourceBlend();
+        readonly SourceTransition m_Transition = new SourceTransition();
         bool m_HasListener;
         string m_ListenerName;
         GUIStyle m_HudStyle;
@@ -139,9 +139,9 @@ namespace PolygonAmbience
             {
                 m_ListenerName = listener.name;
                 m_LastQuery = m_Area.Query(listener.position, m_Sources);
-                // Same fade as the audio backends: the second beam glides in / out.
-                m_VisibleSources = m_SecondaryBlend.Apply(listener.position, m_Sources, m_LastQuery.SourceCount,
-                    Time.deltaTime, m_Area.SecondaryTransitionTime);
+                // Same transitions as the audio backends: beams glide instead of jumping.
+                m_VisibleSources = m_Transition.Apply(listener.position, m_Sources, m_LastQuery.SourceCount,
+                    Time.deltaTime, m_Area.TransitionTime);
             }
 
             for (int i = 0; i < m_Beams.Length; i++)
@@ -276,8 +276,8 @@ namespace PolygonAmbience
             {
                 text = $"<b>{name}</b>  ·  {m_ListenerName}\n<color=#ffd24d>OUTSIDE</color>  ·  3D {m_LastQuery.SpatialBlend * 100f:F0}%\n" +
                        $"{m_LastQuery.SignedDistance:F2} m  ·  {m_LastQuery.SourceCount} source(s)" +
-                       (m_SecondaryBlend.Weight > 0f ? $"  ·  2nd {m_SecondaryBlend.Weight * 100f:F0}%" : "") +
-                       (m_SecondaryBlend.IsSwitching ? " (switching wall)" : "");
+                       (m_Transition.SecondaryWeight > 0f ? $"  ·  2nd {m_Transition.SecondaryWeight * 100f:F0}%" : "") +
+                       (m_Transition.IsGliding ? "  ·  gliding to another edge" : "");
             }
 
             var content = new GUIContent(text);

@@ -16,7 +16,7 @@ namespace PolygonAmbience.Editor
         SerializedProperty m_ShapeAsset;
         SerializedProperty m_Size;
         SerializedProperty m_BlendDistance;
-        SerializedProperty m_SecondaryTransitionTime;
+        SerializedProperty m_TransitionTime;
         SerializedProperty m_GizmoColor;
         SerializedProperty m_DebugListener;
         readonly Vector3[] m_PreviewSources = new Vector3[PolygonAmbienceArea.MaxSupportedSources];
@@ -34,7 +34,7 @@ namespace PolygonAmbience.Editor
             m_ShapeAsset = serializedObject.FindProperty("m_ShapeAsset");
             m_Size = serializedObject.FindProperty("m_Size");
             m_BlendDistance = serializedObject.FindProperty("m_BlendDistance");
-            m_SecondaryTransitionTime = serializedObject.FindProperty("m_SecondaryTransitionTime");
+            m_TransitionTime = serializedObject.FindProperty("m_TransitionTime");
             m_GizmoColor = serializedObject.FindProperty("m_GizmoColor");
             m_DebugListener = serializedObject.FindProperty("m_DebugListener");
         }
@@ -62,7 +62,7 @@ namespace PolygonAmbience.Editor
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Spatialization", EditorStyles.boldLabel);
             EditorGUILayout.PropertyField(m_BlendDistance);
-            EditorGUILayout.PropertyField(m_SecondaryTransitionTime);
+            EditorGUILayout.PropertyField(m_TransitionTime);
 
 
             EditorGUILayout.Space();

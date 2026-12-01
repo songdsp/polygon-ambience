@@ -56,8 +56,9 @@ namespace PolygonAmbience
         [Tooltip("Outside the boundary the sound crossfades from 2D to 3D over this distance (meters).")]
         [SerializeField, Min(0f)] float m_BlendDistance = 2f;
 
-        [Tooltip("Seconds for the second source to fade in when the listener enters a notch, and out when it leaves. Audio backends also send this blend to the middleware (e.g. a Wwise RTPC).")]
-        [SerializeField, Min(0f)] float m_SecondaryTransitionTime = 0.5f;
+        [Tooltip("Seconds for source transitions: the second source fading in / out when the listener enters / leaves a notch, and a source gliding around the listener when it moves to another edge. Audio backends also send the second source's blend to the middleware (e.g. a Wwise RTPC).")]
+        [SerializeField, Min(0f), UnityEngine.Serialization.FormerlySerializedAs("m_SecondaryTransitionTime")]
+        float m_TransitionTime = 0.5f;
 
         [Header("Debug")]
         [SerializeField] Color m_GizmoColor = new Color(0.2f, 0.8f, 1f, 1f);
@@ -87,7 +88,7 @@ namespace PolygonAmbience
         public PolygonShape ShapeAsset { get => m_ShapeAsset; set { m_ShapeAsset = value; m_Dirty = true; } }
         public Vector2 Size { get => m_Size; set { m_Size = ClampSize(value); m_Dirty = true; } }
         public float BlendDistance { get => m_BlendDistance; set => m_BlendDistance = Mathf.Max(0f, value); }
-        public float SecondaryTransitionTime { get => m_SecondaryTransitionTime; set => m_SecondaryTransitionTime = Mathf.Max(0f, value); }
+        public float TransitionTime { get => m_TransitionTime; set => m_TransitionTime = Mathf.Max(0f, value); }
         public Color GizmoColor => m_GizmoColor;
         public Transform DebugListener { get => m_DebugListener; set => m_DebugListener = value; }
 
@@ -249,7 +250,7 @@ namespace PolygonAmbience
             m_ShapeAsset = null;
             m_Size = new Vector2(DefaultSize, DefaultSize);
             m_BlendDistance = 2f;
-            m_SecondaryTransitionTime = 0.5f;
+            m_TransitionTime = 0.5f;
             m_Dirty = true;
         }
 

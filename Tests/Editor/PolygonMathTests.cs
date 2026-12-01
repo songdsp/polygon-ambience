@@ -328,87 +328,127 @@ namespace PolygonAmbience.Tests
             AssertClose(new Vector2(1f, 0f), side[0].Point);
         }
 
-        // ---------- Secondary blend ----------
+        // ---------- Source transitions ----------
+
+        static Vector3 OnCircle(float degrees, float radius = 2f) =>
+            new Vector3(Mathf.Cos(degrees * Mathf.Deg2Rad), 0f, Mathf.Sin(degrees * Mathf.Deg2Rad)) * radius;
+
+        static void AssertNear(Vector3 expected, Vector3 actual, string message = null) =>
+            Assert.That((expected - actual).magnitude, Is.LessThan(1e-3f), $"{message} expected {expected:F3} but was {actual:F3}");
 
         [Test]
-        public void SecondaryBlend_FadesInAndGlidesFromPrimary()
+        public void Transition_SecondFadesInAndGlidesFromPrimary_ThenOut()
         {
-            var blend = new SecondarySourceBlend();
-            Vector3 listener = Vector3.zero;
+            var tr = new SourceTransition();
             var buf = new Vector3[2];
 
-            // Start with one source: snaps, no fade.
-            buf[0] = new Vector3(0f, 0f, 2f);
-            Assert.AreEqual(1, blend.Apply(listener, buf, 1, 0.1f, 1f));
-            Assert.AreEqual(0f, blend.Weight);
+            buf[0] = OnCircle(90f);
+            Assert.AreEqual(1, tr.Apply(Vector3.zero, buf, 1, 0.1f, 1f), "first call snaps");
+            Assert.AreEqual(0f, tr.SecondaryWeight);
 
-            // Second source appears at +X: after 0.5 s of a 1 s fade it is half way, 45° from each.
-            buf[0] = new Vector3(0f, 0f, 2f);
-            buf[1] = new Vector3(2f, 0f, 0f);
             for (int i = 0; i < 5; i++)
             {
-                buf[0] = new Vector3(0f, 0f, 2f);
-                buf[1] = new Vector3(2f, 0f, 0f);
-                Assert.AreEqual(2, blend.Apply(listener, buf, 2, 0.1f, 1f));
+                buf[0] = OnCircle(90f);
+                buf[1] = OnCircle(0f);
+                Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, 2, 0.1f, 1f));
             }
-            Assert.AreEqual(0.5f, blend.Weight, 1e-4f);
-            Vector3 expected = new Vector3(Mathf.Cos(45f * Mathf.Deg2Rad), 0f, Mathf.Sin(45f * Mathf.Deg2Rad)) * 2f;
-            Assert.That((buf[1] - expected).magnitude, Is.LessThan(1e-3f), $"glided to {buf[1]:F3}");
+            Assert.AreEqual(0.5f, tr.SecondaryWeight, 1e-4f);
+            AssertNear(OnCircle(45f), buf[1], "half way from the primary's direction");
 
-            // Second source gone: keeps fading out from its last position, then drops to one.
-            buf[0] = new Vector3(0f, 0f, 2f);
-            Assert.AreEqual(2, blend.Apply(listener, buf, 1, 0.25f, 1f));
-            Assert.AreEqual(0.25f, blend.Weight, 1e-4f);
-            Assert.AreEqual(1, blend.Apply(listener, buf, 1, 0.5f, 1f));
-            Assert.AreEqual(0f, blend.Weight);
+            buf[0] = OnCircle(90f);
+            Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, 1, 0.25f, 1f), "still fading out");
+            Assert.AreEqual(0.25f, tr.SecondaryWeight, 1e-4f);
+            buf[0] = OnCircle(90f);
+            Assert.AreEqual(1, tr.Apply(Vector3.zero, buf, 1, 0.5f, 1f));
+            Assert.AreEqual(0f, tr.SecondaryWeight);
         }
 
         [Test]
-        public void SecondaryBlend_JumpToOtherWall_FadesOutThenIn()
+        public void Transition_PrimaryMovesToAnotherEdge_Glides()
         {
-            var blend = new SecondarySourceBlend();
-            Vector3 listener = Vector3.zero;
-            Vector3 primary = new Vector3(0f, 0f, 2f), wallA = new Vector3(2f, 0f, 0f), wallB = new Vector3(-2f, 0f, 0f);
+            var tr = new SourceTransition();
             var buf = new Vector3[2];
 
-            buf[0] = primary; buf[1] = wallA;
-            blend.Apply(listener, buf, 2, 0.1f, 1f);                  // first call snaps: wall A fully in
-            Assert.AreEqual(1f, blend.Weight);
+            buf[0] = OnCircle(90f);
+            tr.Apply(Vector3.zero, buf, 1, 0.1f, 1f);
 
-            buf[0] = primary; buf[1] = wallB;                         // second source moves to another wall
-            Assert.AreEqual(2, blend.Apply(listener, buf, 2, 0.5f, 1f));
-            Assert.IsTrue(blend.IsSwitching);
-            Assert.AreEqual(0.5f, blend.Weight, 1e-4f, "fading out first");
-            Assert.Less(Vector3.Distance(buf[1], wallB), Vector3.Distance(buf[1], wallA) + 4f);
-            Assert.Greater(buf[1].x, -0.01f, "still on wall A's side, not jumped to B");
+            buf[0] = OnCircle(0f);                                  // jumps to another edge
+            Assert.AreEqual(1, tr.Apply(Vector3.zero, buf, 1, 0.5f, 1f));
+            Assert.IsTrue(tr.IsGliding);
+            AssertNear(OnCircle(45f), buf[0], "half way, not jumped");
 
-            buf[0] = primary; buf[1] = wallB;
-            Assert.AreEqual(1, blend.Apply(listener, buf, 2, 0.5f, 1f), "faded out");
-            Assert.IsFalse(blend.IsSwitching);
-
-            buf[0] = primary; buf[1] = wallB;
-            Assert.AreEqual(2, blend.Apply(listener, buf, 2, 1f, 1f), "fades in at wall B");
-            Assert.That((buf[1] - wallB).magnitude, Is.LessThan(1e-3f));
+            buf[0] = OnCircle(0f);
+            tr.Apply(Vector3.zero, buf, 1, 0.5f, 1f);
+            Assert.IsFalse(tr.IsGliding);
+            AssertNear(OnCircle(0f), buf[0], "arrived");
         }
 
         [Test]
-        public void SecondaryBlend_KeepsRolesWhenQueryOrderFlips()
+        public void Transition_SmallMovesAreFollowedDirectly()
         {
-            var blend = new SecondarySourceBlend();
+            var tr = new SourceTransition();
+            var buf = new Vector3[2];
+            buf[0] = new Vector3(0f, 0f, 2f);
+            tr.Apply(Vector3.zero, buf, 1, 0.02f, 1f);
+
+            buf[0] = new Vector3(0.1f, 0f, 2f);                     // sliding along the same edge
+            tr.Apply(Vector3.zero, buf, 1, 0.02f, 1f);
+
+            Assert.IsFalse(tr.IsGliding);
+            AssertNear(new Vector3(0.1f, 0f, 2f), buf[0]);
+        }
+
+        [Test]
+        public void Transition_SecondMovesToAnotherWall_GlidesWithoutFading()
+        {
+            var tr = new SourceTransition();
+            var buf = new Vector3[2];
+
+            buf[0] = OnCircle(90f); buf[1] = OnCircle(0f);
+            tr.Apply(Vector3.zero, buf, 2, 0.1f, 1f);                // snaps: both in place
+            Assert.AreEqual(1f, tr.SecondaryWeight);
+
+            buf[0] = OnCircle(90f); buf[1] = OnCircle(-90f);          // second source moves to another wall
+            Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, 2, 0.5f, 1f));
+            Assert.AreEqual(1f, tr.SecondaryWeight, "no volume dip");
+            Assert.IsTrue(tr.IsGliding);
+            AssertNear(OnCircle(-45f), buf[1], "half way between the walls");
+        }
+
+        [Test]
+        public void Transition_RemainingSourceWasTheSecond_SwapsInsteadOfJumping()
+        {
+            var tr = new SourceTransition();
+            var buf = new Vector3[2];
+
+            buf[0] = OnCircle(90f); buf[1] = OnCircle(0f);
+            tr.Apply(Vector3.zero, buf, 2, 0.1f, 1f);
+
+            buf[0] = OnCircle(0f);                                    // only the former second source remains
+            Assert.AreEqual(2, tr.Apply(Vector3.zero, buf, 1, 0.25f, 1f));
+            Assert.IsFalse(tr.IsGliding, "the remaining source does not move");
+            AssertNear(OnCircle(0f), buf[0], "primary stays where the second source was");
+            Assert.AreEqual(0.75f, tr.SecondaryWeight, 1e-4f, "the other one fades out");
+        }
+
+        [Test]
+        public void Transition_KeepsRolesWhenQueryOrderFlips()
+        {
+            var tr = new SourceTransition();
             Vector3 left = new Vector3(-2f, 0f, 0f), right = new Vector3(2f, 0f, 0f);
             var buf = new Vector3[2];
 
             buf[0] = left;
-            blend.Apply(Vector3.zero, buf, 1, 0.1f, 1f);             // one source on the left
+            tr.Apply(Vector3.zero, buf, 1, 0.1f, 1f);
             buf[0] = left; buf[1] = right;
-            blend.Apply(Vector3.zero, buf, 2, 0.1f, 1f);             // right fades in
+            tr.Apply(Vector3.zero, buf, 2, 0.1f, 1f);
             Vector3 gliding = buf[1];
 
-            buf[0] = right; buf[1] = left;                           // equidistant: order flips
-            blend.Apply(Vector3.zero, buf, 2, 0.1f, 1f);
+            buf[0] = right; buf[1] = left;                            // equidistant: order flips
+            tr.Apply(Vector3.zero, buf, 2, 0.1f, 1f);
 
-            Assert.That((buf[0] - left).magnitude, Is.LessThan(1e-4f), "primary stays on the left");
-            Assert.Less(Vector3.Angle(buf[1], gliding), 30f, "secondary keeps gliding from where it was");
+            AssertNear(left, buf[0], "primary stays on the left");
+            Assert.Less(Vector3.Angle(buf[1], gliding), 30f, "second keeps fading in from where it was");
         }
     }
 }
