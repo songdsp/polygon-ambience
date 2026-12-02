@@ -41,7 +41,7 @@ namespace PolygonAmbience.Wwise
         [SerializeField] AK.Wwise.RTPC m_SecondaryRtpc = new AK.Wwise.RTPC();
 
         [Tooltip("Meters outside the boundary at which the Volume RTPC reaches 0.")]
-        [SerializeField, Min(0.01f)] float m_VolumeFalloffDistance = 40f;
+        [SerializeField, Min(0.01f)] float m_VolumeFalloffDistance = 20f;
 
         [Header("Listener")]
         [Tooltip("Empty = the first active default AkAudioListener (falls back to Camera.main).")]

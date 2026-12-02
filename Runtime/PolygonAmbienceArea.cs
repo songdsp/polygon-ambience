@@ -60,7 +60,7 @@ namespace PolygonAmbience
 
         [Header("Spatialization")]
         [Tooltip("Outside the boundary the sound crossfades from 2D to 3D over this distance (meters).")]
-        [SerializeField, Min(0f)] float m_BlendDistance = 2f;
+        [SerializeField, Min(0f)] float m_BlendDistance = 10f;
 
         [Tooltip("Seconds for source transitions: the second source fading in / out when the listener enters / leaves a notch, and a source gliding around the listener when it moves to another edge. Audio backends also send the second source's blend to the middleware (e.g. a Wwise RTPC).")]
         [SerializeField, Min(0f), UnityEngine.Serialization.FormerlySerializedAs("m_SecondaryTransitionTime")]
@@ -265,7 +265,7 @@ namespace PolygonAmbience
             m_StarInnerRatio = DefaultShapeGenerator.RegularPentagramInnerRatio;
             m_ShapeAsset = null;
             m_Size = new Vector2(DefaultSize, DefaultSize);
-            m_BlendDistance = 2f;
+            m_BlendDistance = 10f;
             m_TransitionTime = 0.5f;
             m_Dirty = true;
         }

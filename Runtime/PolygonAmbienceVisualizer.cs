@@ -16,16 +16,16 @@ namespace PolygonAmbience
     {
         [SerializeField] bool m_ShowOutline = true;
         [SerializeField] bool m_ShowSources = true;
-        [SerializeField] bool m_ShowHud = true;
+        [SerializeField] bool m_ShowHud = false;
 
         [Tooltip("Debug panel: distance from the listener to every edge, the two nearest edges and whether they form a notch. Also labels the edges and highlights the nearest two in the scene.")]
         [SerializeField] bool m_ShowEdgeDebug = true;
 
-        [SerializeField, Min(0.005f)] float m_OutlineWidth = 0.08f;
+        [SerializeField, Min(0.005f)] float m_OutlineWidth = 0.06f;
         [Tooltip("Lift above the area's plane to avoid z-fighting with the ground.")]
         [SerializeField] float m_OutlineHeightOffset = 0.03f;
         [SerializeField, Min(0.1f)] float m_BeamHeight = 4f;
-        [SerializeField, Min(0.005f)] float m_BeamWidth = 0.15f;
+        [SerializeField, Min(0.005f)] float m_BeamWidth = 0.05f;
 
         PolygonAmbienceArea m_Area;
         Material m_Material;
